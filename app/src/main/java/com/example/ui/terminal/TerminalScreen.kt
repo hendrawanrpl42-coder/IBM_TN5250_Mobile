@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -15,12 +16,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -28,6 +31,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
@@ -35,7 +39,9 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -52,9 +58,11 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.delay
 import com.example.tn5250.ConnectionState
 import com.example.tn5250.ScreenSnapshot
 import com.example.tn5250.Tn5250Client
@@ -101,8 +109,14 @@ fun TerminalScreen(
     var gridTapNonce by remember(activeSession.sessionId) { mutableIntStateOf(0) }
     var seuGuideEnabled by remember(activeSession.sessionId) { mutableStateOf(false) }
     var selectedSeuRow by remember(activeSession.sessionId) { mutableStateOf<Int?>(null) }
+    var copyModeEnabled by remember(activeSession.sessionId) { mutableStateOf(false) }
+    var keypadVisible by remember(activeSession.sessionId) { mutableStateOf(true) }
+    var insertMode by remember(activeSession.sessionId) { mutableStateOf(true) }
+    var toastMessage by remember(activeSession.sessionId) { mutableStateOf<String?>(null) }
     val seuPageCache = remember(activeSession.sessionId) { SeuPageCache() }
     val activeInputFocus = remember { FocusRequester() }
+    val screenRootFocus = remember { FocusRequester() }
+    val clipboardManager = LocalClipboardManager.current
     val hScroll = remember(activeSession.sessionId) { androidx.compose.foundation.ScrollState(0) }
     val vScroll = remember(activeSession.sessionId) { androidx.compose.foundation.ScrollState(0) }
 
@@ -119,6 +133,19 @@ fun TerminalScreen(
     }
     val currentSeuAnalysis by rememberUpdatedState(seuAnalysis)
 
+    LaunchedEffect(toastMessage) {
+        if (toastMessage != null) {
+            delay(2000)
+            toastMessage = null
+        }
+    }
+
+    fun copyWholeScreen() {
+        val safeText = extractCopyableScreenText(screen)
+        clipboardManager.setText(AnnotatedString(safeText))
+        toastMessage = "✓ Teks layar berhasil disalin ke clipboard!"
+    }
+
     // Only bind activeField when the 5250 cursor is actually inside an editable field.
     // Tapping a non-field coordinate keeps focus there instead of hijacking to another field.
     val activeField: Tn5250Field? = remember(screen.activeFieldId, screen.fields) {
@@ -131,6 +158,8 @@ fun TerminalScreen(
         val initCaret = screen.activeCaretOffset.coerceIn(0, initText.length)
         mutableStateOf(TextFieldValue(text = initText, selection = TextRange(initCaret)))
     }
+    val undoStack = remember(activeSession.sessionId, activeField?.id) { mutableStateListOf<TextFieldValue>() }
+    val redoStack = remember(activeSession.sessionId, activeField?.id) { mutableStateListOf<TextFieldValue>() }
 
     // Sync caret & padded spaces whenever user taps a specific coordinate on the 5250 grid,
     // or when the server/Clear button updates the field text externally.
@@ -151,8 +180,208 @@ fun TerminalScreen(
         }
     }
 
+    fun pushUndoSnapshot(snapshot: TextFieldValue) {
+        if (undoStack.lastOrNull()?.text == snapshot.text && undoStack.lastOrNull()?.selection == snapshot.selection) return
+        if (undoStack.size >= 50) undoStack.removeAt(0)
+        undoStack.add(snapshot)
+        redoStack.clear()
+    }
+
+    fun applyFieldValueChange(next: TextFieldValue, field: Tn5250Field) {
+        val oldVal = textFieldValue
+        val oldText = oldVal.text
+        val oldSelStart = oldVal.selection.min.coerceIn(0, oldText.length)
+        val oldSelEnd = oldVal.selection.max.coerceIn(oldSelStart, oldText.length)
+        val rawMerged = if (
+            !insertMode &&
+            oldSelStart == oldSelEnd &&
+            next.text.length > oldText.length &&
+            next.selection.start > oldSelStart
+        ) {
+            val insertedCount = next.text.length - oldText.length
+            val insertEnd = (oldSelStart + insertedCount).coerceAtMost(next.text.length)
+            val insertedChars = next.text.substring(oldSelStart, insertEnd)
+            val tailStart = (oldSelStart + insertedCount).coerceAtMost(oldText.length)
+            oldText.substring(0, oldSelStart) + insertedChars + oldText.substring(tailStart)
+        } else {
+            next.text
+        }
+        val processedText = (if (field.isMonocase) rawMerged.uppercase() else rawMerged)
+            .take(field.length)
+        val clampedCaret = next.selection.start.coerceIn(0, processedText.length)
+        val nextVal = next.copy(
+            text = processedText,
+            selection = TextRange(
+                clampedCaret,
+                next.selection.end.coerceIn(0, processedText.length)
+            )
+        )
+        val textChanged = processedText != oldText
+        if (textChanged) {
+            pushUndoSnapshot(oldVal)
+            textFieldValue = nextVal
+            client.updateField(field.id, processedText, clampedCaret)
+        } else {
+            textFieldValue = nextVal
+            client.updateFieldCaret(field.id, clampedCaret)
+        }
+    }
+
+    fun copyActiveOrToggleBlock() {
+        val f = activeField
+        if (f != null && f.text.isNotEmpty() && !f.isNonDisplay) {
+            val selStart = textFieldValue.selection.min.coerceIn(0, f.text.length)
+            val selEnd = textFieldValue.selection.max.coerceIn(selStart, f.text.length)
+            val toCopy = if (selEnd > selStart) f.text.substring(selStart, selEnd) else f.text.trimEnd()
+            if (toCopy.isNotEmpty()) {
+                clipboardManager.setText(AnnotatedString(toCopy))
+                toastMessage = "✓ Disalin (${toCopy.length} kar)"
+                return
+            }
+        }
+        copyModeEnabled = !copyModeEnabled
+    }
+
+    fun cutActiveField() {
+        val f = activeField ?: run {
+            toastMessage = "Ketuk kolom input dulu untuk Cut"
+            return
+        }
+        if (f.isNonDisplay) {
+            toastMessage = "Cut dinonaktifkan pada kolom password"
+            return
+        }
+        val cur = textFieldValue.text
+        if (cur.isEmpty()) return
+        val selStart = textFieldValue.selection.min.coerceIn(0, cur.length)
+        val selEnd = textFieldValue.selection.max.coerceIn(selStart, cur.length)
+        val cutStart = if (selEnd > selStart) selStart else 0
+        val cutEnd = if (selEnd > selStart) selEnd else cur.length
+        val cutText = cur.substring(cutStart, cutEnd)
+        clipboardManager.setText(AnnotatedString(cutText))
+        pushUndoSnapshot(textFieldValue)
+        val remaining = cur.substring(0, cutStart) + cur.substring(cutEnd)
+        val nextCaret = cutStart.coerceIn(0, remaining.length)
+        textFieldValue = TextFieldValue(text = remaining, selection = TextRange(nextCaret))
+        client.updateField(f.id, remaining, nextCaret)
+        toastMessage = "✓ Cut (${cutText.length} kar)"
+    }
+
+    fun pasteIntoActiveField() {
+        val f = activeField ?: run {
+            toastMessage = "Ketuk kolom input dulu sebelum paste"
+            return
+        }
+        val rawClip = clipboardManager.getText()?.text.orEmpty()
+        if (rawClip.isEmpty()) {
+            toastMessage = "Clipboard kosong"
+            return
+        }
+        val sanitized = rawClip
+            .replace("\r\n", " ")
+            .replace('\n', ' ')
+            .replace('\r', ' ')
+            .let { if (f.isMonocase) it.uppercase() else it }
+        val currentText = textFieldValue.text
+        val start = textFieldValue.selection.min.coerceIn(0, currentText.length)
+        val end = textFieldValue.selection.max.coerceIn(start, currentText.length)
+        val merged = if (!insertMode && start == end) {
+            val tailStart = (start + sanitized.length).coerceAtMost(currentText.length)
+            currentText.substring(0, start) + sanitized + currentText.substring(tailStart)
+        } else {
+            currentText.substring(0, start) + sanitized + currentText.substring(end)
+        }.take(f.length)
+        val nextCaret = (start + sanitized.length).coerceIn(0, merged.length)
+        pushUndoSnapshot(textFieldValue)
+        textFieldValue = TextFieldValue(text = merged, selection = TextRange(nextCaret))
+        client.updateField(f.id, merged, nextCaret)
+        runCatching { activeInputFocus.requestFocus() }
+        toastMessage = "✓ Paste (${if (insertMode) "INS" else "OVR"}) di K${start + 1}"
+    }
+
+    fun undoActiveField() {
+        val f = activeField ?: return
+        if (undoStack.isEmpty()) {
+            toastMessage = "Tidak ada riwayat Undo"
+            return
+        }
+        redoStack.add(textFieldValue)
+        val restored = undoStack.removeAt(undoStack.lastIndex)
+        val clampedText = restored.text.take(f.length)
+        val clampedCaret = restored.selection.start.coerceIn(0, clampedText.length)
+        textFieldValue = TextFieldValue(clampedText, TextRange(clampedCaret))
+        client.updateField(f.id, clampedText, clampedCaret)
+        toastMessage = "↺ Undo"
+    }
+
+    fun redoActiveField() {
+        val f = activeField ?: return
+        if (redoStack.isEmpty()) {
+            toastMessage = "Tidak ada riwayat Redo"
+            return
+        }
+        undoStack.add(textFieldValue)
+        val restored = redoStack.removeAt(redoStack.lastIndex)
+        val clampedText = restored.text.take(f.length)
+        val clampedCaret = restored.selection.start.coerceIn(0, clampedText.length)
+        textFieldValue = TextFieldValue(clampedText, TextRange(clampedCaret))
+        client.updateField(f.id, clampedText, clampedCaret)
+        toastMessage = "↻ Redo"
+    }
+
+    // Keep root focusable so external hardware keys (F1-F12, Enter, PgUp/PgDn, arrows)
+    // work immediately even when cursor is outside an editable input field.
+    var pendingInputFocusNonce by remember(activeSession.sessionId) { mutableIntStateOf(0) }
+    LaunchedEffect(connectionState, activeField?.id, copyModeEnabled) {
+        if (connectionState is ConnectionState.Connected && activeField == null && !copyModeEnabled) {
+            runCatching { screenRootFocus.requestFocus() }
+        }
+    }
+    LaunchedEffect(pendingInputFocusNonce, activeField?.id) {
+        if (pendingInputFocusNonce > 0 && activeField != null) {
+            runCatching { activeInputFocus.requestFocus() }
+        }
+    }
+
+    val latestScreen by rememberUpdatedState(screen)
+    val latestHasActiveField by rememberUpdatedState(activeField != null)
+    val latestCopyMode by rememberUpdatedState(copyModeEnabled)
+    val latestSeuEnabled by rememberUpdatedState(seuGuideEnabled)
+    val latestKeypadVisible by rememberUpdatedState(keypadVisible)
+
     Scaffold(
         containerColor = TerminalBg,
+        modifier = Modifier
+            .focusRequester(screenRootFocus)
+            .focusable()
+            .onPreviewKeyEvent { keyEvent ->
+                if (connectionState !is ConnectionState.Connected) return@onPreviewKeyEvent false
+                handleTn5250HardwareKey(
+                    event = keyEvent,
+                    client = client,
+                    screen = latestScreen,
+                    hasActiveField = latestHasActiveField,
+                    copyModeEnabled = latestCopyMode,
+                    onRequestInputFocus = { pendingInputFocusNonce++ },
+                    onGridCursorTappedField = { gridTapNonce++ },
+                    onToggleSeuGuide = {
+                        val next = !latestSeuEnabled
+                        seuGuideEnabled = next
+                        selectedSeuRow = null
+                        if (!next) seuPageCache.clear()
+                    },
+                    onToggleCopyMode = { copyModeEnabled = !latestCopyMode },
+                    onToggleKeypad = { keypadVisible = !latestKeypadVisible },
+                    onCopyWholeScreen = { copyWholeScreen() },
+                    onPasteIntoField = { pasteIntoActiveField() },
+                    onUndo = { undoActiveField() },
+                    onRedo = { redoActiveField() },
+                    onToggleInsertMode = {
+                        insertMode = !insertMode
+                        toastMessage = if (insertMode) "Mode: INSERT" else "Mode: OVERWRITE (OVR)"
+                    }
+                )
+            },
         topBar = {
             Column(modifier = Modifier.background(TerminalBarBg)) {
                 TopAppBar(
@@ -162,7 +391,8 @@ fun TerminalScreen(
                                 text = profile.name,
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 15.sp,
-                                maxLines = 1
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             val subtitle = when (val st = connectionState) {
                                 is ConnectionState.Connecting -> "Connecting ${st.host}:${st.port}..."
@@ -180,7 +410,8 @@ fun TerminalScreen(
                                     is ConnectionState.Error -> TerminalError
                                     else -> TerminalYellow
                                 },
-                                maxLines = 1
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     },
@@ -202,7 +433,7 @@ fun TerminalScreen(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
-                                .padding(horizontal = 4.dp)
+                                .padding(horizontal = 2.dp)
                                 .clip(RoundedCornerShape(16.dp))
                                 .background(
                                     if (seuGuideEnabled) TerminalCyan.copy(alpha = 0.22f) else Color.Transparent
@@ -218,7 +449,7 @@ fun TerminalScreen(
                                     selectedSeuRow = null
                                     if (!next) seuPageCache.clear()
                                 }
-                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                                .padding(horizontal = 8.dp, vertical = 6.dp)
                                 .testTag("seu_guide_toggle")
                         ) {
                             Text(
@@ -226,7 +457,34 @@ fun TerminalScreen(
                                 color = if (seuGuideEnabled) TerminalCyan else DimGreen,
                                 fontFamily = FontFamily.Monospace,
                                 fontWeight = if (seuGuideEnabled) FontWeight.Bold else FontWeight.Normal,
-                                fontSize = 11.sp
+                                fontSize = 10.sp
+                            )
+                        }
+                        // Hide / View entire bottom panel toggle (moved to top bar for clean full-screen mode)
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .padding(horizontal = 2.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(
+                                    if (!keypadVisible) TerminalYellow.copy(alpha = 0.22f) else Color.Transparent
+                                )
+                                .border(
+                                    width = 1.dp,
+                                    color = if (!keypadVisible) TerminalYellow else DimGreen.copy(alpha = 0.55f),
+                                    shape = RoundedCornerShape(16.dp)
+                                )
+                                .clickable { keypadVisible = !keypadVisible }
+                                .padding(horizontal = 8.dp, vertical = 6.dp)
+                                .testTag("toggle_keypad_btn")
+                        ) {
+                            Text(
+                                text = if (keypadVisible) "HIDE" else "VIEW",
+                                color = if (keypadVisible) DimGreen else TerminalYellow,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = if (!keypadVisible) FontWeight.Bold else FontWeight.Normal,
+                                fontSize = 10.sp
                             )
                         }
                         IconButton(
@@ -345,7 +603,9 @@ fun TerminalScreen(
             }
         },
         bottomBar = {
-            if (connectionState is ConnectionState.Connected) {
+            // Hide EVERYTHING at the bottom (status line, coordinates, input bar, edit bar, keypad)
+            // when user taps HIDE in the top bar for pure full-screen terminal + external keyboard use.
+            if (connectionState is ConnectionState.Connected && keypadVisible) {
                 Surface(
                     color = TerminalBarBg,
                     modifier = Modifier
@@ -405,7 +665,58 @@ fun TerminalScreen(
                             }
                         }
 
-                        // OIA Status row
+                        // Copy/Select mode banner or transient action notice
+                        if (copyModeEnabled || toastMessage != null) {
+                            val activeToast = toastMessage
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(TerminalYellow.copy(alpha = 0.14f), RoundedCornerShape(6.dp))
+                                    .border(1.dp, TerminalYellow.copy(alpha = 0.6f), RoundedCornerShape(6.dp))
+                                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = activeToast ?: "Mode Blok/Copy ON • Tahan & seret teks di layar",
+                                    color = if (activeToast != null) PhosphorGreen else TerminalYellow,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 10.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (copyModeEnabled) {
+                                    Text(
+                                        text = "Salin Layar",
+                                        color = Color.Black,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 10.sp,
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .background(TerminalYellow)
+                                            .clickable { copyWholeScreen() }
+                                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                                            .testTag("copy_all_screen_btn")
+                                    )
+                                    Text(
+                                        text = "×",
+                                        color = TerminalYellow,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 14.sp,
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .clickable { copyModeEnabled = false }
+                                            .padding(horizontal = 6.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        // OIA Status row + Edit actions bar (Copy / Cut / Paste / Undo / Redo / Ins / Blok)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -421,18 +732,68 @@ fun TerminalScreen(
                                 fontSize = 11.sp
                             )
                             val mw = if (screen.messageWaiting) "MW  " else ""
+                            val modeTag = if (insertMode) "INS" else "OVR"
                             val idxLabel = if (activeField != null) {
                                 val idx = screen.inputFields.indexOfFirst { it.id == activeField.id } + 1
-                                "FLD $idx/${screen.inputFields.size}  K${screen.activeCaretOffset + 1}/${activeField.length}"
+                                "FLD $idx/${screen.inputFields.size}  K${screen.activeCaretOffset + 1}/${activeField.length}  $modeTag"
                             } else {
-                                "POS"
+                                "POS  $modeTag"
                             }
                             Text(
                                 text = "$mw$idxLabel",
-                                color = if (screen.messageWaiting) TerminalYellow else DimGreen,
+                                color = if (!insertMode || screen.messageWaiting) TerminalYellow else DimGreen,
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 11.sp
                             )
+                        }
+
+                        // Compact Edit Actions row: Copy, Cut, Paste, Undo, Redo, Ins/Ovr, Blok
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            KeyChip(
+                                label = "Copy",
+                                tag = "edit_copy_btn",
+                                accentColor = if (copyModeEnabled) TerminalYellow else null,
+                                modifier = Modifier.weight(1f)
+                            ) { copyActiveOrToggleBlock() }
+                            KeyChip(
+                                label = "Cut",
+                                tag = "edit_cut_btn",
+                                modifier = Modifier.weight(0.9f)
+                            ) { cutActiveField() }
+                            KeyChip(
+                                label = "Paste",
+                                tag = "edit_paste_btn",
+                                accentColor = TerminalCyan,
+                                modifier = Modifier.weight(1.05f)
+                            ) { pasteIntoActiveField() }
+                            KeyChip(
+                                label = "Undo",
+                                tag = "edit_undo_btn",
+                                modifier = Modifier.weight(1f)
+                            ) { undoActiveField() }
+                            KeyChip(
+                                label = "Redo",
+                                tag = "edit_redo_btn",
+                                modifier = Modifier.weight(1f)
+                            ) { redoActiveField() }
+                            KeyChip(
+                                label = if (insertMode) "INS" else "OVR",
+                                tag = "edit_insert_toggle",
+                                accentColor = if (insertMode) null else TerminalYellow,
+                                modifier = Modifier.weight(0.95f)
+                            ) {
+                                insertMode = !insertMode
+                                toastMessage = if (insertMode) "Mode: INSERT" else "Mode: OVERWRITE (OVR)"
+                            }
+                            KeyChip(
+                                label = if (copyModeEnabled) "Blok✓" else "Blok",
+                                tag = "copy_mode_toggle",
+                                accentColor = if (copyModeEnabled) TerminalYellow else null,
+                                modifier = Modifier.weight(1f)
+                            ) { copyModeEnabled = !copyModeEnabled }
                         }
 
                         if (screen.messageLine.isNotBlank()) {
@@ -458,23 +819,7 @@ fun TerminalScreen(
                                 BasicTextField(
                                     value = textFieldValue,
                                     onValueChange = { next ->
-                                        val processedText = (if (activeField.isMonocase) next.text.uppercase() else next.text)
-                                            .take(activeField.length)
-                                        val clampedCaret = next.selection.start.coerceIn(0, processedText.length)
-                                        val nextVal = next.copy(
-                                            text = processedText,
-                                            selection = TextRange(
-                                                clampedCaret,
-                                                next.selection.end.coerceIn(0, processedText.length)
-                                            )
-                                        )
-                                        val textChanged = processedText != textFieldValue.text
-                                        textFieldValue = nextVal
-                                        if (textChanged) {
-                                            client.updateField(activeField.id, processedText, clampedCaret)
-                                        } else {
-                                            client.updateFieldCaret(activeField.id, clampedCaret)
-                                        }
+                                        applyFieldValueChange(next, activeField)
                                     },
                                     singleLine = true,
                                     enabled = true,
@@ -537,6 +882,17 @@ fun TerminalScreen(
                                         .testTag("active_5250_input")
                                 )
 
+                                IconButton(
+                                    onClick = { pasteIntoActiveField() },
+                                    modifier = Modifier.testTag("paste_active_field_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.ContentPaste,
+                                        contentDescription = "Paste dari Clipboard",
+                                        tint = TerminalCyan
+                                    )
+                                }
+
                                 if (activeField.isNonDisplay) {
                                     IconButton(
                                         onClick = { revealPassword = !revealPassword },
@@ -586,7 +942,7 @@ fun TerminalScreen(
                             }
                         }
 
-                        // Multi-row keypad — all keys immediately visible (no horizontal scrolling)
+                        // Multi-row keypad — collapsible via top-bar HIDE / VIEW or Alt+K
                         val activeFKeys = remember(showExtendedFn) {
                             if (!showExtendedFn) {
                                 listOf(
@@ -906,6 +1262,22 @@ fun TerminalScreen(
                 }
 
                 is ConnectionState.Connected -> {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        // Invisible 1dp input sink when HIDE mode collapses the entire bottom panel,
+                        // keeping native external Bluetooth/USB keyboard typing 100% functional
+                        // with zero visible UI below the terminal screen.
+                        if (!keypadVisible && activeField != null && !copyModeEnabled) {
+                            BasicTextField(
+                                value = textFieldValue,
+                                onValueChange = { next -> applyFieldValueChange(next, activeField) },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .size(1.dp)
+                                    .alpha(0f)
+                                    .focusRequester(activeInputFocus)
+                                    .testTag("hidden_hardware_input")
+                            )
+                        }
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
@@ -916,6 +1288,24 @@ fun TerminalScreen(
                         val rowSlicesByRow = remember(screen.fields, screen.rows, screen.cols) {
                             computeFieldSlicesByRow(screen.inputFields, screen.rows, screen.cols)
                         }
+
+                        if (copyModeEnabled) {
+                            // Full drag-to-select & native Android copy mode (passwords masked)
+                            val copyableText = remember(screen.lines, screen.lineAttrs, screen.fields, screen.rows, screen.cols) {
+                                extractCopyableScreenText(screen)
+                            }
+                            SelectionContainer {
+                                Text(
+                                    text = copyableText.ifEmpty { " " },
+                                    color = PhosphorGreen,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 12.sp,
+                                    lineHeight = 16.sp,
+                                    softWrap = false,
+                                    modifier = Modifier.testTag("copyable_terminal_text")
+                                )
+                            }
+                        } else {
                         val maxRailLevel = remember(seuAnalysis) {
                             seuAnalysis?.rowsByIndex?.values
                                 ?.maxOfOrNull { rg -> rg.rails.maxOfOrNull { it.level } ?: -1 }
@@ -1041,6 +1431,8 @@ fun TerminalScreen(
                                 }
                             }
                         }
+                        }
+                    }
                     }
                 }
             }
@@ -1090,14 +1482,14 @@ fun TerminalScreen(
     }
 }
 
-private data class RowFieldSlice(
+internal data class RowFieldSlice(
     val field: Tn5250Field,
     val startCol: Int,
     val endCol: Int,
     val offsetInField: Int
 )
 
-private fun computeFieldSlicesByRow(
+internal fun computeFieldSlicesByRow(
     inputFields: List<Tn5250Field>,
     rows: Int,
     cols: Int

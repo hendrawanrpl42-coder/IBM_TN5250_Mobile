@@ -450,34 +450,39 @@ class Tn5250Client(private val profile: ConnectionProfile) {
     fun sendAid(aidCode: Int, isSysReq: Boolean = false, isAttn: Boolean = false) {
         if (_connectionState.value !is ConnectionState.Connected) return
 
-        // Build Read Modified Fields payload:
-        // [cursorRow1, cursorCol1, aidCode] + for each modified input field: [0x11, row1, col1, ebcdic bytes...]
-        val payload = ByteArrayOutputStream(256)
-        val curRow1 = (buffer.cursorPos / buffer.cols) + 1
-        val curCol1 = (buffer.cursorPos % buffer.cols) + 1
-
-        payload.write(curRow1 and 0xFF)
-        payload.write(curCol1 and 0xFF)
-        payload.write(aidCode and 0xFF)
-
-        if (!isSysReq && !isAttn && aidCode != AID_CLEAR) {
-            val fields = buffer.getFields()
-            for (f in fields) {
-                if (!f.isBypass && f.isModifiedDataTag) {
-                    payload.write(0x11) // SBA
-                    payload.write((f.row + 1) and 0xFF)
-                    payload.write((f.col + 1) and 0xFF)
-                    val trimmed = f.text.trimEnd(' ', '\u0000')
-                    val encoded = codec.encodeString(trimmed)
-                    payload.write(encoded)
-                }
-            }
-        }
-
         val flags = when {
             isSysReq -> 0x04
             isAttn -> 0x40
             else -> 0x00
+        }
+
+        val finalPayload: ByteArray = if (isSysReq || isAttn) {
+            // RFC 1205 / IBM i TN5250: SRQ (0x04) and ATN (0x40) MUST be sent as a 10-byte GDS
+            // record with an EMPTY payload (00 0A 12 A0 00 00 04 [04|40] 00 00 + IAC EOR).
+            appendLog(if (isSysReq) "→ Sending SYSREQ (SRQ 0x04, 10B)" else "→ Sending ATTN (ATN 0x40, 10B)")
+            ByteArray(0)
+        } else {
+            val payload = ByteArrayOutputStream(256)
+            val curRow1 = (buffer.cursorPos / buffer.cols) + 1
+            val curCol1 = (buffer.cursorPos % buffer.cols) + 1
+            payload.write(curRow1 and 0xFF)
+            payload.write(curCol1 and 0xFF)
+            payload.write(aidCode and 0xFF)
+
+            if (aidCode != AID_CLEAR) {
+                val fields = buffer.getFields()
+                for (f in fields) {
+                    if (!f.isBypass && f.isModifiedDataTag) {
+                        payload.write(0x11) // SBA
+                        payload.write((f.row + 1) and 0xFF)
+                        payload.write((f.col + 1) and 0xFF)
+                        val trimmed = f.text.trimEnd(' ', '\u0000')
+                        val encoded = codec.encodeString(trimmed)
+                        payload.write(encoded)
+                    }
+                }
+            }
+            payload.toByteArray()
         }
 
         buffer.isInputInhibited = true
@@ -486,7 +491,7 @@ class Tn5250Client(private val profile: ConnectionProfile) {
 
         scope.launch {
             try {
-                sendGdsRecord(flags = flags, opcode = 0x00, payload = payload.toByteArray())
+                sendGdsRecord(flags = flags, opcode = 0x00, payload = finalPayload)
             } catch (e: Exception) {
                 waitWatchdogJob?.cancel()
                 val msg = "Send failed: ${e.message ?: e::class.java.simpleName}"

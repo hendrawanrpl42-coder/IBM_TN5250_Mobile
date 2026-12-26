@@ -69,8 +69,10 @@ Aplikasi dibangun otomatis oleh **GitHub Actions** setiap kali ada pembaruan kod
 - **Multi-Tab Sesi Langsung:** Buka beberapa sesi IBM i secara bersamaan dalam tab terpisah. Kembali ke menu **Hosts** hanya meminimalkan sesi — **koneksi tidak terputus** dan dapat dilanjutkan lewat bar sesi aktif.
 - **Klik Koordinat & Edit Langsung di Posisi Kursor:** Ketuk posisi mana pun di dalam kolom input (misalnya karakter ke-20 dari kolom 50 karakter) dan langsung ketik tanpa perlu mengisi spasi manual dari awal. Ketuk di luar kolom input akan memindahkan kursor visual tanpa memaksa fokus input.
 - **Keypad Multi-Baris Tanpa Geser & Enter Permanen:** Seluruh tombol (**Tab, Panah ▲/▼, PgUp, PgDn, Clear, Reset, Help, ClrScr, SysRq, Attn, Enter**, dan **F1–F24**) tampil sekaligus tanpa perlu geser kanan-kiri (2 baris di tablet, 4 baris di HP), lengkap dengan saklar mode **`F1-12 ⇄ / F13-24 ⇄`** dan tombol **Enter** permanen.
+- **Edit Lengkap (Copy / Cut / Paste / Undo / Redo / INS-OVR / Blok):** Salin, potong, tempel tepat di posisi kursor aktif, riwayat **Undo/Redo**, saklar mode **INSERT / OVERWRITE (`INS`/`OVR`)**, dan mode **Blok** (`SelectionContainer` untuk drag-select & tombol *Salin Layar* aman tanpa membocorkan password).
+- **Keyboard Eksternal & Mode Layar Penuh (`HIDE` / `VIEW`):** Mendukung langsung keyboard Bluetooth/USB (`F1–F12`, `Shift+F1–F12` = `F13–F24`, `PgUp/PgDn`, `Esc`, `Tab/Shift+Tab`, panah, `Ctrl+Z/Y`, `Ctrl+Shift+C`, `Insert`, `Alt+K/S/C/V`). Tekan **`HIDE`** di bar atas untuk menyembunyikan seluruh panel bawah termasuk koordinat kursor agar layar terminal tampil 100% penuh.
 - **Mode Opsional SEU Block Guide (`SEU: ON / OFF`):** Saat membuka kode di SEU (RPGLE free/fixed, CL/CLLE, COBOL/SQL), aktifkan tombol **`SEU`** di bar atas untuk menampilkan garis vertikal berwarna (*nesting guides*), sorotan pasangan saat baris diketuk (`IF / ELSEIF / ELSE / ENDIF`, `DOW / DOU / FOR / ENDDO`, `SELECT / WHEN / ENDSL`, `MONITOR / ON-ERROR / ENDMON`, `BEGSR / ENDSR`, `DCL-PROC / END-PROC`), serta *cache* lintas halaman `PgUp/PgDn`. Default **OFF** agar tampilan terminal biasa tetap bersih.
-- **Stabilitas Sesi Tinggi:** Dilengkapi TCP `keepAlive`, `tcpNoDelay`, negosiasi `TIMING-MARK`, heartbeat `IAC NOP` tiap 25 detik, dan watchdog auto-unlock jika status `X WAIT` macet.
+- **Stabilitas Sesi & SysReq/Attn RFC 1205:** Dilengkapi TCP `keepAlive`, `tcpNoDelay`, negosiasi `TIMING-MARK`, heartbeat `IAC NOP` tiap 25 detik, watchdog auto-unlock jika status `X WAIT` macet, serta paket GDS 10-byte `SRQ`/`ATN` standar RFC 1205 untuk **SysReq** dan **Attn**.
 - **Profil Host Tersimpan Lokal:** Tambah, edit, dan hapus profil koneksi (Host/IP, Port, TLS, Device Name, Default User, ukuran layar `24×80` / `27×132`, code page `CP037` / `CP500`).
 - **Tersedia Default Publik untuk Uji Coba:** Sudah dilengkapi contoh profil **PUB400.COM (TLS 992)** dan **PUB400.COM (Plain 23)**.
 - **Log Protokol Built-in:** Ikon debug membuka log negosiasi Telnet/TN5250 real-time untuk mempermudah troubleshooting.
@@ -108,8 +110,13 @@ Aplikasi dibangun otomatis oleh **GitHub Actions** setiap kali ada pembaruan kod
 - Ketuk baris `IF`, `ELSE`, `ENDIF`, `DOW`, `SELECT`, `MONITOR`, `BEGSR`, atau `DCL-PROC` untuk menyorot seluruh pasangan blok dan menampilkan ringkasan nomor baris (`0003.00 ↔ 0013.00`).
 - Garis blok tetap terhubung lintas halaman selama Anda menggulir `PgUp/PgDn` pada member yang sama. Ketuk **`SEU: ON`** lagi kapan saja untuk mematikannya.
 
-### 5. Troubleshooting Koneksi
-- Ketuk ikon **Log Protokol** di kanan atas layar terminal untuk melihat status negosiasi Telnet (`DO/WILL`, `TERMINAL-TYPE`, `EOR`, `BINARY`, `TIMING-MARK`) dan pesan error socket.
+### 5. Keyboard Eksternal, Edit & Mode `HIDE` / `VIEW`
+- Tekan **`HIDE`** di bar atas (atau **`Alt+K`**) untuk menyembunyikan seluruh panel bawah (termasuk baris koordinat, input, dan keypad) sehingga layar terminal penuh — pengetikan lewat keyboard Bluetooth/USB tetap berjalan normal. Tekan **`VIEW`** untuk memunculkan kembali.
+- Bar edit di bawah menyediakan tombol satu-ketuk **`Copy`**, **`Cut`**, **`Paste`**, **`Undo`**, **`Redo`**, **`INS`/`OVR`**, dan **`Blok`** (mode seleksi layar bebas + *Salin Layar*).
+- Pintasan keyboard eksternal: `F1–F12`, `Shift+F1–F12` (`F13–F24`), `PgUp/PgDn`, `Tab/Shift+Tab`, `Esc` (`Reset`/`Attn`), `Shift+Esc` (`SysReq`), `Ctrl+Z` (`Undo`), `Ctrl+Y`/`Ctrl+Shift+Z` (`Redo`), `Ctrl+Shift+C` (salin seluruh layar), `Insert` (`INS`/`OVR`), `Alt+S` (`SEU`), `Alt+C` (`Blok`), `Alt+V` (`Paste`).
+
+### 6. Troubleshooting Koneksi
+- Ketuk ikon **Log Protokol** di kanan atas layar terminal untuk melihat status negosiasi Telnet (`DO/WILL`, `TERMINAL-TYPE`, `EOR`, `BINARY`, `TIMING-MARK`), pengiriman `SYSREQ`/`ATTN`, dan pesan error socket.
 
 ---
 
@@ -136,8 +143,9 @@ app/src/main/java/com/example/
     │   └── ProfileEditorDialog.kt   # Dialog form tambah/ubah profil koneksi
     ├── terminal/
     │   ├── SeuBlockGuide.kt         # Parser & cache opsional garis blok SEU (RPGLE/CL/COBOL)
+    │   ├── TerminalHardwareKeyHandler.kt # Mapping keyboard Bluetooth/USB & ekstraksi teks salin aman
     │   ├── TerminalSessionManager.kt # ViewModel penyimpan banyak sesi Tn5250Client aktif (multi-tab)
-    │   └── TerminalScreen.kt        # Renderer terminal fosfor hijau, hit-test tap (row,col) & keypad multi-baris
+    │   └── TerminalScreen.kt        # Renderer terminal fosfor hijau, bar edit, SEU overlay & keypad multi-baris
     └── theme/
         ├── Color.kt                 # Palet warna terminal & Material 3
         ├── Theme.kt                 # Konfigurasi MaterialTheme
@@ -154,6 +162,7 @@ app/src/main/java/com/example/
 | **`TerminalSessionManager`** | Mempertahankan referensi `Tn5250Client` dalam `ViewModel` sehingga seluruh sesi tab tetap hidup saat pengguna berpindah tab atau kembali ke menu Hosts. |
 | **`TerminalScreen`** | Merender setiap baris layar dengan warna eksplisit hijau fosfor & memoization per baris (`remember`), memetakan koordinat sentuhan ke `(row, col)` melalui `TextLayoutResult.getOffsetForPosition`, menyinkronkan `BasicTextField` berbasis `TextFieldValue` ke posisi kursor 5250, merender overlay **SEU Block Guide** saat aktif, dan menampilkan keypad multi-baris tanpa geser dengan saklar `F1-12 ⇄ / F13-24 ⇄` serta **Enter** permanen. |
 | **`SeuBlockGuide`** | Menganalisis struktur blok kode RPGLE (free & fixed), CL/CLLE, dan COBOL/SQL di sisi Android lengkap dengan *cache* berbasis nomor urut 6 digit SEU agar pasangan `IF/ELSE/ENDIF` tetap tersambung lintas halaman. |
+| **`TerminalHardwareKeyHandler`** | Memetakan tombol keyboard fisik Bluetooth/USB (`F1–F24`, `PgUp/PgDn`, `Esc`, `Tab`, panah, `Ctrl+Z/Y`, `Insert`, `Alt+K/S/C/V`) dan menyalin teks layar dengan menyamarkan kolom password. |
 | **`ProfileStorage`** | Menyimpan dan memuat daftar host dalam format `JSONArray` ke `SharedPreferences` perangkat tanpa perlu database server atau login cloud. |
 
 ### Alur Kerja Protokol TN5250
