@@ -1,0 +1,180 @@
+<p align="center">
+  <img src="app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png" width="108" height="108" alt="IBM TN5250 Mobile Icon" />
+</p>
+
+<h1 align="center">IBM TN5250 Mobile</h1>
+
+<p align="center">
+  Klien terminal <strong>IBM i / AS/400 (TN5250)</strong> native Android berbasis Kotlin & Jetpack Compose dengan koneksi langsung TCP/TLS, multi-tab sesi aktif, dan kontrol kursor presisi langsung di layar.
+</p>
+
+<p align="center">
+  <a href="https://github.com/hendrawanrpl42-coder/mobile-sca/actions/workflows/build-apk.yml">
+    <img src="https://github.com/hendrawanrpl42-coder/mobile-sca/actions/workflows/build-apk.yml/badge.svg" alt="Build Android APK" />
+  </a>
+  <img src="https://img.shields.io/badge/Android-7.0%2B%20(API%2024%2B)-00E676?logo=android&logoColor=white" alt="Android 7.0+" />
+  <img src="https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7F52FF?logo=kotlin&logoColor=white" alt="Kotlin & Jetpack Compose" />
+  <img src="https://img.shields.io/badge/Protocol-TN5250%20TCP%2FTLS-00B8D4" alt="TN5250 TCP/TLS" />
+  <img src="https://img.shields.io/badge/License-MIT-blue" alt="MIT License" />
+</p>
+
+---
+
+## Unduh APK (Siap Pakai)
+
+Aplikasi dibangun otomatis oleh **GitHub Actions** setiap kali ada pembaruan kode.
+
+- **Unduh Langsung APK Terbaru:**  
+  [`IBM-TN5250-Mobile-v1.0.apk`](https://github.com/hendrawanrpl42-coder/mobile-sca/releases/latest/download/IBM-TN5250-Mobile-v1.0.apk)
+- **Halaman Releases:**  
+  [github.com/hendrawanrpl42-coder/mobile-sca/releases/latest](https://github.com/hendrawanrpl42-coder/mobile-sca/releases/latest)
+- **Alternatif (Actions Artifact):**  
+  [github.com/hendrawanrpl42-coder/mobile-sca/actions](https://github.com/hendrawanrpl42-coder/mobile-sca/actions) → pilih workflow **Build Android APK** terbaru (centang hijau) → unduh `ibm-tn5250-mobile-apk`.
+
+> **Catatan:** Pastikan visibilitas repository diatur ke **Public** agar link unduhan langsung di halaman **Releases** dapat dibuka oleh siapa saja tanpa perlu login GitHub.
+
+### Cara Instal di HP / Tablet Android
+1. Unduh file **`IBM-TN5250-Mobile-v1.0.apk`** dari link di atas.
+2. Buka file APK dari notifikasi browser atau File Manager.
+3. Jika muncul izin **Instal aplikasi dari sumber tidak dikenal**, aktifkan untuk browser/File Manager Anda.
+4. Tekan **Instal** → buka **IBM TN5250 Mobile**.
+
+---
+
+## Fitur Utama
+
+- **Koneksi TN5250 Asli (Real TCP/TLS Socket):** Terhubung langsung ke server IBM i / AS/400 tanpa proxy, mendukung **Plain TCP (port 23)** maupun **TLS/SSL (port 992)** termasuk opsi *Trust Self-Signed Certificate*.
+- **Multi-Tab Sesi Langsung:** Buka beberapa sesi IBM i secara bersamaan dalam tab terpisah. Kembali ke menu **Hosts** hanya meminimalkan sesi — **koneksi tidak terputus** dan dapat dilanjutkan lewat bar sesi aktif.
+- **Klik Koordinat & Edit Langsung di Posisi Kursor:** Ketuk posisi mana pun di dalam kolom input (misalnya karakter ke-20 dari kolom 50 karakter) dan langsung ketik tanpa perlu mengisi spasi manual dari awal. Ketuk di luar kolom input akan memindahkan kursor visual tanpa memaksa fokus input.
+- **Tombol Enter Permanen & Tombol Fungsi Lengkap:** Tombol **Enter** selalu menempel di sisi kanan layar dan tidak pernah ikut tergeser. Tersedia **Tab, Panah ▲/▼, Clear, Reset, F1–F12 / F13–F24, PgUp, PgDn, Help, ClrScr, SysReq, Attn**.
+- **Stabilitas Sesi Tinggi:** Dilengkapi TCP `keepAlive`, `tcpNoDelay`, negosiasi `TIMING-MARK`, heartbeat `IAC NOP` tiap 25 detik, dan watchdog auto-unlock jika status `X WAIT` macet.
+- **Profil Host Tersimpan Lokal:** Tambah, edit, dan hapus profil koneksi (Host/IP, Port, TLS, Device Name, Default User, ukuran layar `24×80` / `27×132`, code page `CP037` / `CP500`).
+- **Tersedia Default Publik untuk Uji Coba:** Sudah dilengkapi contoh profil **PUB400.COM (TLS 992)** dan **PUB400.COM (Plain 23)**.
+- **Log Protokol Built-in:** Ikon debug membuka log negosiasi Telnet/TN5250 real-time untuk mempermudah troubleshooting.
+- **Ringan & Tanpa Pelacakan:** Tidak menggunakan layanan AI cloud, Firebase, atau analitik pihak ketiga.
+
+---
+
+## Cara Pakai
+
+### 1. Menambah & Menghubungkan Host
+1. Buka aplikasi **IBM TN5250 Mobile**.
+2. Untuk uji cepat, ketuk profil **PUB400.COM (TLS)** (port `992`).
+3. Untuk server internal/kantor Anda, tekan tombol **`+`** di kanan bawah lalu isi:
+   - **Nama Profil** (bebas, contoh: `PROD AS400`)
+   - **Host / IP** (contoh: `192.168.1.10` atau `pub400.com`)
+   - **Port** (`23` untuk Plain TCP atau `992` untuk TLS/SSL)
+   - **Aktifkan TLS/SSL** & opsi **Trust Self-Signed Cert** jika server memakai sertifikat internal
+   - **DEVNAME** (opsional), **User ID** (opsional), **Ukuran Layar** (`24×80` atau `27×132`), dan **Code Page** (`CP037` / `CP500`)
+4. Tekan **Simpan**, lalu ketuk profil atau tombol **Konek**.
+
+### 2. Multi-Tab & Meminimalkan Sesi
+- Tekan tombol **`+`** di bar tab bagian atas terminal untuk membuka tab sesi tambahan.
+- Tekan **panah kembali** atau tombol *Back* Android untuk kembali ke daftar Host — sesi tetap berjalan di latar belakang.
+- Ketuk bar sesi aktif di bagian bawah layar Hosts untuk langsung kembali ke sesi tersebut.
+- Tekan ikon **`×`** pada tab jika memang ingin memutus koneksi sesi tersebut.
+
+### 3. Input Langsung di Posisi Kursor
+- Ketuk karakter ke-*N* di dalam field input hijau (misalnya di tengah kolom isian 50 karakter).
+- Aplikasi otomatis menempatkan kursor teks tepat di karakter ke-*N* (dengan padding spasi yang presisi tanpa menandai field berubah sebelum Anda mengetik).
+- Bar status menampilkan posisi kursor aktif dalam format `K<posisi>/<panjang>`.
+- Tekan **Enter** (tombol hijau tetap di kanan bawah) untuk mengirim data ke server IBM i.
+
+### 4. Troubleshooting Koneksi
+- Ketuk ikon **Log Protokol** di kanan atas layar terminal untuk melihat status negosiasi Telnet (`DO/WILL`, `TERMINAL-TYPE`, `EOR`, `BINARY`, `TIMING-MARK`) dan pesan error socket.
+
+---
+
+## Arsitektur & Penjelasan Pembuatan Fungsi
+
+Seluruh aplikasi ditulis menggunakan **100% Kotlin**, **Jetpack Compose (Material 3)**, dan **Kotlin Coroutines**, tanpa pustaka emulator eksternal.
+
+```text
+app/src/main/java/com/example/
+├── MainActivity.kt                  # Entry point edge-to-edge & root Compose host
+├── data/
+│   ├── AcsModels.kt                 # Model data ConnectionProfile
+│   └── ProfileStorage.kt            # Penyimpanan profil host lokal (SharedPreferences + JSON)
+├── tn5250/
+│   ├── EbcdicCodec.kt               # Konversi dua arah EBCDIC ↔ Unicode (CP037 & CP500)
+│   ├── Tn5250ScreenBuffer.kt        # Buffer grid 24×80 / 27×132, atribut warna, field input & kursor
+│   ├── Tn5250DataStreamParser.kt    # Parser GDS header, opcode WTD/WEC/Clear Unit & Query Reply
+│   └── Tn5250Client.kt              # Engine socket TCP/TLS, negosiasi Telnet, heartbeat & AID sender
+└── ui/
+    ├── main/
+    │   └── MainScreen.kt            # Navigasi Hosts ↔ Terminal + bar resume sesi aktif
+    ├── profiles/
+    │   ├── ProfilesScreen.kt        # Halaman daftar host, tombol konek, edit, hapus & footer copyright
+    │   └── ProfileEditorDialog.kt   # Dialog form tambah/ubah profil koneksi
+    ├── terminal/
+    │   ├── TerminalSessionManager.kt # ViewModel penyimpan banyak sesi Tn5250Client aktif (multi-tab)
+    │   └── TerminalScreen.kt        # Renderer terminal fosfor hijau, hit-test tap (row,col) & toolbar tombol
+    └── theme/
+        ├── Color.kt                 # Palet warna terminal & Material 3
+        ├── Theme.kt                 # Konfigurasi MaterialTheme
+        └── Type.kt                  # Tipografi aplikasi
+```
+
+### Rincian Fungsi Inti
+| Modul | Fungsi Utama yang Dibangun |
+| :--- | :--- |
+| **`EbcdicCodec`** | Memetakan 256 byte tabel karakter EBCDIC **CP037** dan varian **CP500** ke karakter Unicode agar teks IBM i dan input pengguna terbaca akurat. |
+| **`Tn5250ScreenBuffer`** | Mengelola buffer karakter & atribut (warna, *reverse image*, *underline*, *non-display*), daftar `Tn5250Field`, pencarian field di koordinat layar (`fieldAtLinearPos`), padding spasi saat ketuk tengah field (`padFieldForCaret`), serta snapshot state immutable ke Compose UI. |
+| **`Tn5250DataStreamParser`** | Membaca frame GDS (*General Data Stream*) TN5250E, memproses perintah `Clear Unit`, `Clear Unit Alternate`, `Write To Display (WTD)`, `Write Error Code (WEC)`, dan membalas `WSF Query Reply` (`IBM-3179-2` untuk 24×80 / `IBM-3477-FC` untuk 27×132). |
+| **`Tn5250Client`** | Menangani siklus socket TCP/TLS dengan `BufferedOutputStream`, negosiasi opsi Telnet (`BINARY`, `EOR`, `TERMINAL-TYPE`, `NEW-ENVIRON`, `TIMING-MARK`), pengiriman `IAC NOP` keep-alive tiap 25 detik, watchdog pelepasan `X WAIT`, `tapCell(row, col)`, `updateField(id, text, caretOffset)`, serta pengiriman tombol AID (`Enter`, `F1–F24`, `PgUp/PgDn`, dll.). |
+| **`TerminalSessionManager`** | Mempertahankan referensi `Tn5250Client` dalam `ViewModel` sehingga seluruh sesi tab tetap hidup saat pengguna berpindah tab atau kembali ke menu Hosts. |
+| **`TerminalScreen`** | Merender setiap baris layar dengan warna eksplisit hijau fosfor & memoization per baris (`remember`), memetakan koordinat sentuhan ke `(row, col)` melalui `TextLayoutResult.getOffsetForPosition`, menyinkronkan `BasicTextField` berbasis `TextFieldValue` ke posisi kursor 5250, dan menempelkan tombol **Enter** secara permanen di kanan bawah. |
+| **`ProfileStorage`** | Menyimpan dan memuat daftar host dalam format `JSONArray` ke `SharedPreferences` perangkat tanpa perlu database server atau login cloud. |
+
+### Alur Kerja Protokol TN5250
+```text
+Android Client (Tn5250Client)                IBM i / AS/400 Host
+  │                                                  │
+  ├── TCP / TLS Connect (Port 23 / 992) ────────────►│
+  ├── Telnet Negotiate (TTYPE, EOR, BINARY, ENV) ───►│
+  ├── WSF Query Reply (IBM-3179-2 / IBM-3477-FC) ───►│
+  │◄── GDS Data Stream (WTD / Clear Unit / EBCDIC) ──┤
+  │    └─ Parse → EbcdicCodec → Tn5250ScreenBuffer   │
+  │       └─ Compose UI (TerminalScreen)             │
+  ├── User Tap (row, col) → Caret di offset exact    │
+  ├── AID Key + Modified Fields (EBCDIC + EOR) ─────►│
+  └── Heartbeat IAC NOP (tiap 25s) ─────────────────►│
+```
+
+---
+
+## Build dari Source Code (Opsional)
+
+### Prasyarat
+- **JDK 21** (Temurin / OpenJDK)
+- **Android SDK** (`platforms;android-37.0`, `build-tools;37.0.0`, `platform-tools`)
+- **Gradle 9.3.1** (tersedia melalui `./gradlew`)
+
+### Langkah Build Lokal
+```bash
+git clone https://github.com/hendrawanrpl42-coder/mobile-sca.git
+cd mobile-sca
+chmod +x gradlew
+touch .env
+./gradlew :app:assembleDebug
+```
+Output APK akan tersedia di:
+```text
+app/build/outputs/apk/debug/app-debug.apk
+```
+
+### Build Otomatis via GitHub Actions
+File `.github/workflows/build-apk.yml` secara otomatis:
+1. Menyiapkan JDK 21, Android SDK 37.0, dan Gradle 9.3.1.
+2. Membuat keystore debug sementara di runner CI (tidak menyimpan kunci privat di repo).
+3. Menjalankan `:app:assembleDebug` dan menamai output menjadi `IBM-TN5250-Mobile-v1.0.apk`.
+4. Mengunggah APK ke **Actions Artifacts** sekaligus mempublikasikannya otomatis ke **GitHub Releases (`latest`)**.
+
+---
+
+## Hak Cipta & Lisensi
+
+**Copyright © 2027 Hendrawan**
+
+Proyek ini dirilis dengan lisensi **MIT** — lihat file [`LICENSE`](LICENSE) untuk detail lengkap.  
+*IBM, IBM i, dan AS/400 adalah merek dagang milik International Business Machines Corporation. Aplikasi ini merupakan klien TN5250 independen dan tidak berafiliasi dengan IBM.*

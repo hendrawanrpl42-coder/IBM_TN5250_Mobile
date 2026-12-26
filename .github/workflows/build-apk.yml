@@ -5,6 +5,9 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-debug-apk:
     runs-on: ubuntu-latest
@@ -72,9 +75,39 @@ jobs:
             gradle :app:assembleDebug --no-daemon --stacktrace
           fi
 
+      - name: Rename APK for Release download
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk IBM-TN5250-Mobile-v1.0.apk
+
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: acs-ibm-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: ibm-tn5250-mobile-apk
+          path: IBM-TN5250-Mobile-v1.0.apk
           if-no-files-found: error
+
+      - name: Publish Latest GitHub Release with APK
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="latest"
+          NOTES="Build otomatis terbaru **IBM TN5250 Mobile v1.0** dari commit \`${GITHUB_SHA::7}\`.
+
+          - Unduh file **IBM-TN5250-Mobile-v1.0.apk** di bawah lalu instal di perangkat Android/tablet Anda.
+          - Koneksi langsung TCP/TLS TN5250 multi-tab ke server IBM i / AS/400.
+
+          © 2027 Hendrawan"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" IBM-TN5250-Mobile-v1.0.apk --clobber
+            gh release edit "$TAG" \
+              --title "IBM TN5250 Mobile v1.0 (Latest)" \
+              --notes "$NOTES" \
+              --latest
+          else
+            gh release create "$TAG" IBM-TN5250-Mobile-v1.0.apk \
+              --target "$GITHUB_SHA" \
+              --title "IBM TN5250 Mobile v1.0 (Latest)" \
+              --notes "$NOTES" \
+              --latest
+          fi
