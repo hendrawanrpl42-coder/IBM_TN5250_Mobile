@@ -43,6 +43,8 @@ class Tn5250Client(private val profile: ConnectionProfile) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var readerJob: Job? = null
+    private var keepAliveJob: Job? = null
+    private var waitWatchdogJob: Job? = null
     private var socket: Socket? = null
     private var output: OutputStream? = null
     private val sendLock = Any()
@@ -71,6 +73,7 @@ class Tn5250Client(private val profile: ConnectionProfile) {
     private val _logs = MutableStateFlow<List<String>>(emptyList())
     val logs: StateFlow<List<String>> = _logs.asStateFlow()
 
+    @Volatile
     private var activeFieldId: Int? = null
     private var receivedAnyScreen = false
 
@@ -85,12 +88,13 @@ class Tn5250Client(private val profile: ConnectionProfile) {
             try {
                 val createdSocket = createSocket(profile)
                 socket = createdSocket
-                output = createdSocket.getOutputStream()
+                output = java.io.BufferedOutputStream(createdSocket.getOutputStream(), 4096)
                 val input = createdSocket.getInputStream()
 
                 appendLog("TCP connected. Starting TN5250 Telnet negotiation (${profile.terminalType})...")
                 _connectionState.value = ConnectionState.Negotiating(profile.host)
 
+                startKeepAlive()
                 readLoop(input)
             } catch (e: CancellationException) {
                 throw e
@@ -103,16 +107,65 @@ class Tn5250Client(private val profile: ConnectionProfile) {
                 appendLog("ERROR: $friendly")
                 _connectionState.value = ConnectionState.Error(friendly, isSslError = isSsl)
             } finally {
+                stopTimers()
                 closeSocketQuietly()
             }
         }
     }
 
+    private fun startKeepAlive() {
+        keepAliveJob?.cancel()
+        keepAliveJob = scope.launch {
+            while (isActive) {
+                kotlinx.coroutines.delay(KEEP_ALIVE_INTERVAL_MS)
+                try {
+                    if (_connectionState.value is ConnectionState.Connected ||
+                        _connectionState.value is ConnectionState.Negotiating
+                    ) {
+                        // RFC 854 Telnet NOP keeps NAT/firewall mappings alive without affecting 5250 screen
+                        writeRawBytes(byteArrayOf(IAC.toByte(), NOP.toByte()))
+                    }
+                } catch (_: Exception) {
+                    // Reader loop will report any real disconnect cleanly
+                    break
+                }
+            }
+        }
+    }
+
+    private fun armWaitWatchdog() {
+        waitWatchdogJob?.cancel()
+        waitWatchdogJob = scope.launch {
+            kotlinx.coroutines.delay(WAIT_WATCHDOG_MS)
+            if (buffer.isInputInhibited && _connectionState.value is ConnectionState.Connected) {
+                // Auto-unlock local input so slow responses never leave the keyboard permanently frozen
+                buffer.isInputInhibited = false
+                if (buffer.messageLine.isBlank()) {
+                    buffer.messageLine = "Host lambat merespons — ketuk Reset atau kirim ulang jika perlu."
+                    buffer.isError = false
+                }
+                _screen.value = buffer.snapshot(activeFieldId)
+                appendLog("Watchdog: unlocked X WAIT after ${WAIT_WATCHDOG_MS / 1000}s.")
+            }
+        }
+    }
+
+    private fun stopTimers() {
+        keepAliveJob?.cancel()
+        keepAliveJob = null
+        waitWatchdogJob?.cancel()
+        waitWatchdogJob = null
+    }
+
     private fun createSocket(p: ConnectionProfile): Socket {
         val rawSocket = Socket()
         rawSocket.tcpNoDelay = true
+        rawSocket.keepAlive = true
         rawSocket.connect(InetSocketAddress(p.host.trim(), p.port), CONNECT_TIMEOUT_MS)
-        if (!p.ssl) return rawSocket
+        if (!p.ssl) {
+            rawSocket.soTimeout = 0
+            return rawSocket
+        }
 
         val factory: SSLSocketFactory = if (p.trustAllCerts) {
             appendLog("TLS: Trust self-signed certificates enabled.")
@@ -122,7 +175,10 @@ class Tn5250Client(private val profile: ConnectionProfile) {
         }
         val sslSocket = factory.createSocket(rawSocket, p.host.trim(), p.port, true) as SSLSocket
         sslSocket.tcpNoDelay = true
+        sslSocket.keepAlive = true
+        sslSocket.soTimeout = HANDSHAKE_TIMEOUT_MS
         sslSocket.startHandshake()
+        sslSocket.soTimeout = 0
         appendLog("TLS handshake succeeded (${sslSocket.session.protocol} / ${sslSocket.session.cipherSuite}).")
         return sslSocket
     }
@@ -232,7 +288,7 @@ class Tn5250Client(private val profile: ConnectionProfile) {
         when (cmd) {
             DO -> {
                 when (opt) {
-                    OPT_BINARY, OPT_EOR, OPT_TERMINAL_TYPE, OPT_NEW_ENVIRON -> {
+                    OPT_BINARY, OPT_EOR, OPT_TERMINAL_TYPE, OPT_NEW_ENVIRON, OPT_TIMING_MARK -> {
                         sendTelnet(WILL, opt)
                         appendLog("Telnet: <- DO ${optName(opt)} | -> WILL ${optName(opt)}")
                     }
@@ -320,9 +376,11 @@ class Tn5250Client(private val profile: ConnectionProfile) {
     }
 
     private fun handle5250Record(record: ByteArray) {
+        waitWatchdogJob?.cancel()
         parser.parseRecord(record)
         val cursorField = buffer.getFieldAtCursor()
-        activeFieldId = cursorField?.id ?: buffer.getFirstInputField()?.id
+        // Keep cursor exactly where server placed it (IC); only bind activeFieldId if cursor is inside a field
+        activeFieldId = cursorField?.id
         if (!receivedAnyScreen) {
             receivedAnyScreen = true
             appendLog("Received initial 5250 screen (${buffer.rows}x${buffer.cols}, ${buffer.getFields().count { !it.isBypass }} input fields).")
@@ -331,6 +389,18 @@ class Tn5250Client(private val profile: ConnectionProfile) {
             _connectionState.value = ConnectionState.Connected
         }
         _screen.value = buffer.snapshot(activeFieldId)
+    }
+
+    /**
+     * Moves the 5250 cursor to the exact tapped (row, col) coordinate.
+     * Selects an input field ONLY when the tapped coordinate lies inside that field;
+     * otherwise leaves activeFieldId = null so focus is NOT hijacked away to another field.
+     */
+    fun tapCell(row0Based: Int, col0Based: Int): Tn5250Field? {
+        val hitField = buffer.setCursorAtCell(row0Based, col0Based)
+        activeFieldId = hitField?.id
+        _screen.value = buffer.snapshot(activeFieldId)
+        return hitField
     }
 
     fun updateField(fieldId: Int, text: String) {
@@ -400,11 +470,13 @@ class Tn5250Client(private val profile: ConnectionProfile) {
 
         buffer.isInputInhibited = true
         _screen.value = buffer.snapshot(activeFieldId)
+        armWaitWatchdog()
 
         scope.launch {
             try {
                 sendGdsRecord(flags = flags, opcode = 0x00, payload = payload.toByteArray())
             } catch (e: Exception) {
+                waitWatchdogJob?.cancel()
                 val msg = "Send failed: ${e.message ?: e::class.java.simpleName}"
                 appendLog(msg)
                 _connectionState.value = ConnectionState.Error(msg)
@@ -468,6 +540,7 @@ class Tn5250Client(private val profile: ConnectionProfile) {
     }
 
     fun disconnect(resetState: Boolean = true) {
+        stopTimers()
         readerJob?.cancel()
         readerJob = null
         closeSocketQuietly()
@@ -499,7 +572,10 @@ class Tn5250Client(private val profile: ConnectionProfile) {
     }
 
     companion object {
-        private const val CONNECT_TIMEOUT_MS = 15_000
+        private const val CONNECT_TIMEOUT_MS = 20_000
+        private const val HANDSHAKE_TIMEOUT_MS = 20_000
+        private const val KEEP_ALIVE_INTERVAL_MS = 25_000L
+        private const val WAIT_WATCHDOG_MS = 8_000L
 
         // Telnet commands
         private const val IAC = 0xFF
@@ -519,6 +595,7 @@ class Tn5250Client(private val profile: ConnectionProfile) {
         private const val OPT_BINARY = 0
         private const val OPT_ECHO = 1
         private const val OPT_SGA = 3
+        private const val OPT_TIMING_MARK = 6
         private const val OPT_TERMINAL_TYPE = 24
         private const val OPT_EOR = 25
         private const val OPT_NEW_ENVIRON = 39
@@ -566,6 +643,7 @@ class Tn5250Client(private val profile: ConnectionProfile) {
             OPT_BINARY -> "BINARY"
             OPT_ECHO -> "ECHO"
             OPT_SGA -> "SGA"
+            OPT_TIMING_MARK -> "TIMING-MARK"
             OPT_TERMINAL_TYPE -> "TERMINAL-TYPE"
             OPT_EOR -> "EOR"
             OPT_NEW_ENVIRON -> "NEW-ENVIRON"

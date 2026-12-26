@@ -10,17 +10,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Computer
-import androidx.compose.material.icons.filled.Description
-import androidx.compose.material.icons.filled.Storage
-import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -28,31 +23,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.navigation.compose.NavHost
-import androidx.navigation.compose.composable
-import androidx.navigation.compose.currentBackStackEntryAsState
-import androidx.navigation.compose.rememberNavController
 import com.example.tn5250.ConnectionState
 import com.example.ui.profiles.ProfilesScreen
-import com.example.ui.spool.SpoolFilesScreen
-import com.example.ui.sql.SqlConsoleScreen
-import com.example.ui.status.SystemStatusScreen
 import com.example.ui.terminal.TerminalScreen
 import com.example.ui.terminal.TerminalSessionEntry
 import com.example.ui.terminal.TerminalSessionManager
-
-sealed class Screen(val route: String, val title: String, val icon: ImageVector) {
-    data object Profiles : Screen("profiles", "Hosts", Icons.Default.Computer)
-    data object Status : Screen("status", "Status", Icons.Default.Storage)
-    data object Spool : Screen("spool", "Spool", Icons.Default.Description)
-    data object Sql : Screen("sql", "SQL", Icons.Default.TableChart)
-}
 
 @Composable
 fun MainScreen(
     sessionManager: TerminalSessionManager = viewModel()
 ) {
-    val navController = rememberNavController()
     val sessions by sessionManager.sessions.collectAsStateWithLifecycle()
     val activeSessionId by sessionManager.activeSessionId.collectAsStateWithLifecycle()
 
@@ -61,89 +41,34 @@ fun MainScreen(
         else sessions.firstOrNull { it.sessionId == activeSessionId }
     }
 
-    val items = listOf(
-        Screen.Profiles,
-        Screen.Status,
-        Screen.Spool,
-        Screen.Sql
-    )
-
     if (activeSession != null) {
         TerminalScreen(
             sessions = sessions,
             activeSession = activeSession,
             onSelectTab = { sessionManager.switchToSession(it) },
             onCloseTab = { sessionManager.closeSession(it) },
-            onNewTab = {
-                sessionManager.minimizeToMenu()
-                navController.navigate(Screen.Profiles.route) {
-                    popUpTo(navController.graph.startDestinationId) { saveState = true }
-                    launchSingleTop = true
-                }
-            },
+            onNewTab = { sessionManager.minimizeToMenu() },
             onMinimize = { sessionManager.minimizeToMenu() }
         )
         return
     }
 
-    Scaffold(
-        bottomBar = {
-            Column {
-                if (sessions.isNotEmpty()) {
-                    ActiveSessionsResumeBar(
-                        sessions = sessions,
-                        onOpenSession = { sessionManager.switchToSession(it) },
-                        onCloseSession = { sessionManager.closeSession(it) }
-                    )
-                }
-
-                NavigationBar {
-                    val navBackStackEntry by navController.currentBackStackEntryAsState()
-                    val currentRoute = navBackStackEntry?.destination?.route
-
-                    items.forEach { screen ->
-                        NavigationBarItem(
-                            icon = { Icon(screen.icon, contentDescription = screen.title) },
-                            label = { Text(screen.title) },
-                            selected = currentRoute == screen.route,
-                            onClick = {
-                                if (currentRoute != screen.route) {
-                                    navController.navigate(screen.route) {
-                                        popUpTo(navController.graph.startDestinationId) { saveState = true }
-                                        launchSingleTop = true
-                                        restoreState = true
-                                    }
-                                }
-                            },
-                            modifier = Modifier.testTag("nav_item_${screen.route}")
-                        )
-                    }
-                }
-            }
-        }
-    ) { innerPadding ->
-        NavHost(
-            navController = navController,
-            startDestination = Screen.Profiles.route,
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-        ) {
-            composable(Screen.Profiles.route) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            Box(modifier = Modifier.weight(1f)) {
                 ProfilesScreen(
                     onConnectProfile = { profile ->
                         sessionManager.openNewSession(profile)
                     }
                 )
             }
-            composable(Screen.Status.route) {
-                SystemStatusScreen()
-            }
-            composable(Screen.Spool.route) {
-                SpoolFilesScreen()
-            }
-            composable(Screen.Sql.route) {
-                SqlConsoleScreen()
+
+            if (sessions.isNotEmpty()) {
+                ActiveSessionsResumeBar(
+                    sessions = sessions,
+                    onOpenSession = { sessionManager.switchToSession(it) },
+                    onCloseSession = { sessionManager.closeSession(it) }
+                )
             }
         }
     }
@@ -158,13 +83,15 @@ private fun ActiveSessionsResumeBar(
     Surface(
         color = Color(0xFF0E1410),
         tonalElevation = 4.dp,
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 10.dp, vertical = 6.dp),
+                .padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {

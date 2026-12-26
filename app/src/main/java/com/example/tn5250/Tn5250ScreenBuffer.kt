@@ -216,10 +216,28 @@ class Tn5250ScreenBuffer(
 
     fun getFields(): List<Tn5250Field> = fields.toList()
 
-    fun getFieldAtCursor(): Tn5250Field? {
+    fun fieldAtLinearPos(pos: Int): Tn5250Field? {
+        val total = rows * cols
+        val target = ((pos % total) + total) % total
         return fields.firstOrNull { f ->
-            !f.isBypass && cursorPos >= f.startPos && cursorPos < f.startPos + f.length
+            if (f.isBypass) return@firstOrNull false
+            val end = f.startPos + f.length
+            if (end <= total) {
+                target >= f.startPos && target < end
+            } else {
+                // Handle fields that wrap past end of screen buffer
+                target >= f.startPos || target < (end % total)
+            }
         }
+    }
+
+    fun getFieldAtCursor(): Tn5250Field? = fieldAtLinearPos(cursorPos)
+
+    fun setCursorAtCell(row0Based: Int, col0Based: Int): Tn5250Field? {
+        val r = row0Based.coerceIn(0, rows - 1)
+        val c = col0Based.coerceIn(0, cols - 1)
+        cursorPos = r * cols + c
+        return fieldAtLinearPos(cursorPos)
     }
 
     fun getFirstInputField(): Tn5250Field? = fields.firstOrNull { !it.isBypass }

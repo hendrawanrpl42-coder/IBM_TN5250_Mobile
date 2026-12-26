@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -32,9 +33,11 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -95,9 +98,11 @@ fun TerminalScreen(
     val hScroll = remember(activeSession.sessionId) { androidx.compose.foundation.ScrollState(0) }
     val vScroll = remember(activeSession.sessionId) { androidx.compose.foundation.ScrollState(0) }
 
-    val activeField: Tn5250Field? = remember(screen) {
-        val inputs = screen.inputFields
-        inputs.firstOrNull { it.id == screen.activeFieldId } ?: inputs.firstOrNull()
+    // Only bind activeField when the 5250 cursor is actually inside an editable field.
+    // Tapping a non-field coordinate keeps focus there instead of hijacking to another field.
+    val activeField: Tn5250Field? = remember(screen.activeFieldId, screen.fields) {
+        val id = screen.activeFieldId ?: return@remember null
+        screen.inputFields.firstOrNull { it.id == id }
     }
 
     LaunchedEffect(activeSession.sessionId, activeField?.id) {
@@ -288,8 +293,8 @@ fun TerminalScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            val r = (activeField?.row ?: screen.cursorRow) + 1
-                            val c = (activeField?.col ?: screen.cursorCol) + 1
+                            val r = screen.cursorRow + 1
+                            val c = screen.cursorCol + 1
                             val lockLabel = if (screen.isInputInhibited) "X WAIT" else "II READY"
                             Text(
                                 text = "$lockLabel  ${"%02d".format(r)}/${"%03d".format(c)}  ${screen.rows}x${screen.cols}",
@@ -302,7 +307,7 @@ fun TerminalScreen(
                                 val idx = screen.inputFields.indexOfFirst { it.id == activeField.id } + 1
                                 "FLD $idx/${screen.inputFields.size}"
                             } else {
-                                "NO FLD"
+                                "POS"
                             }
                             Text(
                                 text = "$mw$idxLabel",
@@ -339,7 +344,7 @@ fun TerminalScreen(
                                         client.updateField(activeField.id, processed)
                                     },
                                     singleLine = true,
-                                    enabled = !screen.isInputInhibited,
+                                    enabled = true,
                                     visualTransformation = if (activeField.isNonDisplay && !revealPassword) {
                                         PasswordVisualTransformation()
                                     } else {
@@ -408,6 +413,40 @@ fun TerminalScreen(
                                             imageVector = if (revealPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
                                             contentDescription = "Tampilkan Password",
                                             tint = PhosphorGreen
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            // Cursor is placed on an exact screen coordinate outside input fields
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .background(InactiveTabBg, RoundedCornerShape(6.dp))
+                                    .border(1.dp, TerminalCyan.copy(alpha = 0.5f), RoundedCornerShape(6.dp))
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "Kursor di Baris ${screen.cursorRow + 1}, Kolom ${screen.cursorCol + 1}",
+                                    color = TerminalCyan,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 12.sp
+                                )
+                                if (screen.inputFields.isNotEmpty()) {
+                                    TextButton(
+                                        onClick = {
+                                            client.tabField(1)
+                                            runCatching { activeInputFocus.requestFocus() }
+                                        }
+                                    ) {
+                                        Text(
+                                            text = "Ke Input",
+                                            color = PhosphorGreen,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 12.sp
                                         )
                                     }
                                 }
@@ -617,37 +656,44 @@ fun TerminalScreen(
                             .horizontalScroll(hScroll)
                             .padding(horizontal = 8.dp, vertical = 6.dp)
                     ) {
-                        val fieldsByRow = remember(screen.revision) {
-                            screen.inputFields.groupBy { it.row }
+                        val rowSlicesByRow = remember(screen.fields, screen.rows, screen.cols) {
+                            computeFieldSlicesByRow(screen.inputFields, screen.rows, screen.cols)
                         }
 
                         for (r in 0 until screen.rows) {
                             val rowText = screen.lines.getOrNull(r).orEmpty()
                             val rowAttrs = screen.lineAttrs.getOrNull(r)
-                            val rowFields = fieldsByRow[r].orEmpty()
-                            val annotated = remember(screen.revision, r, activeField?.id) {
-                                build5250RowString(rowText, rowAttrs, rowFields, activeField?.id)
+                            val rowSlices = rowSlicesByRow[r].orEmpty()
+                            val cursorColOnRow = if (screen.cursorRow == r) screen.cursorCol else -1
+                            var layoutResult by remember(r) { mutableStateOf<TextLayoutResult?>(null) }
+
+                            val annotated = remember(rowText, rowAttrs, rowSlices, activeField?.id, cursorColOnRow) {
+                                build5250RowString(rowText, rowAttrs, rowSlices, activeField?.id, cursorColOnRow)
                             }
-                            Row(
-                                modifier = Modifier
-                                    .clickable(enabled = rowFields.isNotEmpty()) {
-                                        rowFields.firstOrNull()?.let { f ->
-                                            client.selectField(f.id)
+                            Text(
+                                text = annotated,
+                                color = PhosphorGreen,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 12.sp,
+                                lineHeight = 16.sp,
+                                softWrap = false,
+                                maxLines = 1,
+                                onTextLayout = { layoutResult = it },
+                                modifier = Modifier.pointerInput(screen.cols, r) {
+                                    detectTapGestures { offset ->
+                                        val layout = layoutResult
+                                        val col = if (layout != null && rowText.isNotEmpty()) {
+                                            layout.getOffsetForPosition(offset).coerceIn(0, (screen.cols - 1).coerceAtLeast(0))
+                                        } else {
+                                            0
+                                        }
+                                        val hitField = client.tapCell(r, col)
+                                        if (hitField != null) {
                                             runCatching { activeInputFocus.requestFocus() }
                                         }
-                                    },
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = annotated,
-                                    color = PhosphorGreen,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 12.sp,
-                                    lineHeight = 16.sp,
-                                    softWrap = false,
-                                    maxLines = 1
-                                )
-                            }
+                                    }
+                                }
+                            )
                         }
                     }
                 }
@@ -689,22 +735,61 @@ fun TerminalScreen(
     }
 }
 
+private data class RowFieldSlice(
+    val field: Tn5250Field,
+    val startCol: Int,
+    val endCol: Int,
+    val offsetInField: Int
+)
+
+private fun computeFieldSlicesByRow(
+    inputFields: List<Tn5250Field>,
+    rows: Int,
+    cols: Int
+): Map<Int, List<RowFieldSlice>> {
+    if (inputFields.isEmpty() || rows <= 0 || cols <= 0) return emptyMap()
+    val total = rows * cols
+    val map = HashMap<Int, MutableList<RowFieldSlice>>()
+    for (f in inputFields) {
+        var remaining = f.length
+        var curPos = ((f.startPos % total) + total) % total
+        var offsetInField = 0
+        while (remaining > 0) {
+            val r = curPos / cols
+            val c = curPos % cols
+            val take = minOf(remaining, cols - c)
+            map.getOrPut(r) { mutableListOf() }.add(
+                RowFieldSlice(
+                    field = f,
+                    startCol = c,
+                    endCol = c + take,
+                    offsetInField = offsetInField
+                )
+            )
+            remaining -= take
+            offsetInField += take
+            curPos = (curPos + take) % total
+        }
+    }
+    return map
+}
+
 private fun build5250RowString(
     rowText: String,
     rowAttrs: IntArray?,
-    rowFields: List<Tn5250Field>,
-    activeFieldId: Int?
+    rowSlices: List<RowFieldSlice>,
+    activeFieldId: Int?,
+    cursorColOnRow: Int
 ): AnnotatedString = buildAnnotatedString {
     val len = rowText.length
     val chars = rowText.toCharArray()
 
-    rowFields.forEach { f ->
+    rowSlices.forEach { slice ->
+        val f = slice.field
         if (f.isNonDisplay) {
-            for (k in 0 until f.length) {
-                val cIdx = f.col + k
-                if (cIdx in 0 until len) {
-                    chars[cIdx] = if (k < f.text.length) '*' else ' '
-                }
+            for (cIdx in slice.startCol until slice.endCol.coerceAtMost(len)) {
+                val charIdxInField = slice.offsetInField + (cIdx - slice.startCol)
+                chars[cIdx] = if (charIdxInField < f.text.length) '*' else ' '
             }
         }
     }
@@ -739,21 +824,37 @@ private fun build5250RowString(
         }
     }
 
-    rowFields.forEach { f ->
-        val start = f.col.coerceIn(0, len)
-        val end = (f.col + f.length).coerceIn(start, len)
+    rowSlices.forEach { slice ->
+        val start = slice.startCol.coerceIn(0, len)
+        val end = slice.endCol.coerceIn(start, len)
         if (end > start) {
-            val isActive = f.id == activeFieldId
+            val isActive = slice.field.id == activeFieldId
             addStyle(
                 style = SpanStyle(
-                    color = if (isActive) Color.Black else TerminalWhite,
-                    background = if (isActive) PhosphorGreen else ActiveFieldBg,
+                    color = if (isActive) TerminalWhite else TerminalWhite,
+                    background = if (isActive) Color(0xFF155C2D) else ActiveFieldBg,
                     textDecoration = TextDecoration.Underline
                 ),
                 start = start,
                 end = end
             )
         }
+    }
+
+    // Draw unmistakable block cursor at the exact (cursorRow, cursorCol) cell
+    if (cursorColOnRow in 0 until len) {
+        val insideActiveField = rowSlices.any { slice ->
+            slice.field.id == activeFieldId && cursorColOnRow in slice.startCol until slice.endCol
+        }
+        addStyle(
+            style = SpanStyle(
+                color = Color.Black,
+                background = if (insideActiveField) PhosphorGreen else TerminalCyan,
+                fontWeight = FontWeight.Bold
+            ),
+            start = cursorColOnRow,
+            end = cursorColOnRow + 1
+        )
     }
 }
 

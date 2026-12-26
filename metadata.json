@@ -1,6 +1,6 @@
 {
   "name": "ACS IBM Mobile",
-  "description": "IBM i Access Client Solutions companion app for Android with live TN5250 TCP/TLS Terminal, System Status, Spool Files, and DB2 SQL Console.",
+  "description": "IBM i TN5250 TCP/TLS multi-tab terminal client for Android.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }
