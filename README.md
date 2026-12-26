@@ -15,8 +15,20 @@
   <img src="https://img.shields.io/badge/Android-7.0%2B%20(API%2024%2B)-00E676?logo=android&logoColor=white" alt="Android 7.0+" />
   <img src="https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7F52FF?logo=kotlin&logoColor=white" alt="Kotlin & Jetpack Compose" />
   <img src="https://img.shields.io/badge/Protocol-TN5250%20TCP%2FTLS-00B8D4" alt="TN5250 TCP/TLS" />
+  <img src="https://img.shields.io/badge/Akses-100%25%20Gratis%20%26%20Full%20Access-2ECC71" alt="100% Gratis & Full Access" />
   <img src="https://img.shields.io/badge/License-MIT-blue" alt="MIT License" />
 </p>
+
+---
+
+## 100% Gratis & Akses Penuh untuk Android
+
+**IBM TN5250 Mobile** dibagikan **sepenuhnya gratis dan *full access*** untuk seluruh pengguna HP maupun tablet Android (Android 7.0 / API 24 ke atas):
+
+- **Gratis Selamanya** — tidak ada biaya lisensi, langganan, maupun fitur berbayar tersembunyi.
+- **Tanpa Iklan & Tanpa Batas** — bebas iklan, bebas watermark, dan bebas menambah profil host serta membuka tab sesi sebanyak yang dibutuhkan perangkat Anda.
+- **Akses Penuh ke Semua Fitur** — koneksi langsung **TCP (23)** & **TLS/SSL (992)**, multi-tab sesi aktif, ukuran layar **24×80** dan **27×132**, code page **CP037 / CP500**, tombol fungsi **F1–F24**, klik koordinat langsung ke posisi kursor, dan **Log Protokol** semuanya langsung terbuka tanpa perlu aktivasi.
+- **Tanpa Akun & Privasi Terjaga** — tidak perlu login, tidak memakai layanan cloud pihak ketiga, dan seluruh konfigurasi host tersimpan aman di perangkat lokal Anda.
 
 ---
 
@@ -38,6 +50,16 @@ Aplikasi dibangun otomatis oleh **GitHub Actions** setiap kali ada pembaruan kod
 2. Buka file APK dari notifikasi browser atau File Manager.
 3. Jika muncul izin **Instal aplikasi dari sumber tidak dikenal**, aktifkan untuk browser/File Manager Anda.
 4. Tekan **Instal** → buka **IBM TN5250 Mobile**.
+
+---
+
+## Tampilan Aplikasi
+
+| Daftar Host & Sesi Aktif | Terminal TN5250 Multi-Tab & Enter Permanen |
+| :---: | :---: |
+| ![Tampilan Daftar Host IBM TN5250 Mobile](docs/screenshots/preview_hosts.jpg) | ![Tampilan Terminal IBM TN5250 Mobile](docs/screenshots/preview_terminal.jpg) |
+
+*Gambar di atas merupakan pratinjau antarmuka **IBM TN5250 Mobile** (daftar host dengan bar lanjutkan sesi aktif & layar terminal hijau fosfor kontras tinggi multi-tab). Anda juga dapat mengganti file gambar di folder `docs/screenshots/` dengan tangkapan layar terbaru dari perangkat Anda kapan saja.*
 
 ---
 
