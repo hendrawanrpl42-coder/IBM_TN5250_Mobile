@@ -29,8 +29,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
@@ -97,9 +99,25 @@ fun TerminalScreen(
     var showExtendedFn by remember { mutableStateOf(false) }
     var revealPassword by remember(activeSession.sessionId) { mutableStateOf(false) }
     var gridTapNonce by remember(activeSession.sessionId) { mutableIntStateOf(0) }
+    var seuGuideEnabled by remember(activeSession.sessionId) { mutableStateOf(false) }
+    var selectedSeuRow by remember(activeSession.sessionId) { mutableStateOf<Int?>(null) }
+    val seuPageCache = remember(activeSession.sessionId) { SeuPageCache() }
     val activeInputFocus = remember { FocusRequester() }
     val hScroll = remember(activeSession.sessionId) { androidx.compose.foundation.ScrollState(0) }
     val vScroll = remember(activeSession.sessionId) { androidx.compose.foundation.ScrollState(0) }
+
+    val seuAnalysis: SeuGuideAnalysis? = remember(seuGuideEnabled, screen.lines) {
+        if (!seuGuideEnabled) {
+            null
+        } else {
+            seuPageCache.analyze(screen.lines)
+        }
+    }
+    val selectedGroupId: Int? = remember(seuAnalysis, selectedSeuRow) {
+        val row = selectedSeuRow ?: return@remember null
+        seuAnalysis?.rowsByIndex?.get(row)?.primaryGroupId
+    }
+    val currentSeuAnalysis by rememberUpdatedState(seuAnalysis)
 
     // Only bind activeField when the 5250 cursor is actually inside an editable field.
     // Tapping a non-field coordinate keeps focus there instead of hijacking to another field.
@@ -179,6 +197,38 @@ fun TerminalScreen(
                         }
                     },
                     actions = {
+                        // Optional SEU Block Guide Toggle (defaults to OFF)
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .padding(horizontal = 4.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(
+                                    if (seuGuideEnabled) TerminalCyan.copy(alpha = 0.22f) else Color.Transparent
+                                )
+                                .border(
+                                    width = 1.dp,
+                                    color = if (seuGuideEnabled) TerminalCyan else DimGreen.copy(alpha = 0.55f),
+                                    shape = RoundedCornerShape(16.dp)
+                                )
+                                .clickable {
+                                    val next = !seuGuideEnabled
+                                    seuGuideEnabled = next
+                                    selectedSeuRow = null
+                                    if (!next) seuPageCache.clear()
+                                }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                                .testTag("seu_guide_toggle")
+                        ) {
+                            Text(
+                                text = if (seuGuideEnabled) "SEU: ON" else "SEU",
+                                color = if (seuGuideEnabled) TerminalCyan else DimGreen,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = if (seuGuideEnabled) FontWeight.Bold else FontWeight.Normal,
+                                fontSize = 11.sp
+                            )
+                        }
                         IconButton(
                             onClick = { showLogs = true },
                             modifier = Modifier.testTag("terminal_logs_btn")
@@ -309,6 +359,52 @@ fun TerminalScreen(
                             .padding(horizontal = 8.dp, vertical = 6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
+                        // Optional SEU Block Guide match summary bar (only shown when toggled ON)
+                        if (seuGuideEnabled && seuAnalysis != null) {
+                            val summary = selectedSeuRow?.let { seuAnalysis.summaryForRow(it) }
+                            val accent = summary?.first?.color ?: TerminalCyan
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(accent.copy(alpha = 0.14f), RoundedCornerShape(6.dp))
+                                    .border(1.dp, accent.copy(alpha = 0.6f), RoundedCornerShape(6.dp))
+                                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = if (summary != null) {
+                                        "SEU: ${summary.second}"
+                                    } else {
+                                        val modeNote = if (seuAnalysis.isSeuScreen) {
+                                            "SEU (${seuAnalysis.totalCachedLines} baris di-cache)"
+                                        } else {
+                                            "SEU Mode"
+                                        }
+                                        "$modeNote • Ketuk baris IF / DOW / SELECT untuk sorot pasangan"
+                                    },
+                                    color = accent,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 10.sp,
+                                    maxLines = 1,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (summary != null) {
+                                    Text(
+                                        text = "×",
+                                        color = accent,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 14.sp,
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .clickable { selectedSeuRow = null }
+                                            .padding(horizontal = 6.dp)
+                                    )
+                                }
+                            }
+                        }
+
                         // OIA Status row
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -490,93 +586,217 @@ fun TerminalScreen(
                             }
                         }
 
-                        // Fixed Enter button + horizontally scrollable cursor & function keys strip
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                KeyChip("Tab", "key_tab") {
-                                    client.tabField(1)
-                                    runCatching { activeInputFocus.requestFocus() }
-                                }
-                                KeyChip("▲", "key_prev") {
-                                    client.tabField(-1)
-                                    runCatching { activeInputFocus.requestFocus() }
-                                }
-                                KeyChip("▼", "key_next") {
-                                    client.tabField(1)
-                                    runCatching { activeInputFocus.requestFocus() }
-                                }
-                                KeyChip("Clear", "key_clear_fld") {
-                                    client.clearActiveField()
-                                }
-                                KeyChip("Reset", "key_reset") {
-                                    client.resetError()
-                                }
-                                KeyChip(
-                                    label = if (showExtendedFn) "F1-12" else "F13-24",
-                                    tag = "key_fn_toggle"
-                                ) { showExtendedFn = !showExtendedFn }
+                        // Multi-row keypad — all keys immediately visible (no horizontal scrolling)
+                        val activeFKeys = remember(showExtendedFn) {
+                            if (!showExtendedFn) {
+                                listOf(
+                                    "F1" to Tn5250Client.AID_F1,
+                                    "F2" to Tn5250Client.AID_F2,
+                                    "F3" to Tn5250Client.AID_F3,
+                                    "F4" to Tn5250Client.AID_F4,
+                                    "F5" to Tn5250Client.AID_F5,
+                                    "F6" to Tn5250Client.AID_F6,
+                                    "F7" to Tn5250Client.AID_F7,
+                                    "F8" to Tn5250Client.AID_F8,
+                                    "F9" to Tn5250Client.AID_F9,
+                                    "F10" to Tn5250Client.AID_F10,
+                                    "F11" to Tn5250Client.AID_F11,
+                                    "F12" to Tn5250Client.AID_F12
+                                )
+                            } else {
+                                listOf(
+                                    "F13" to Tn5250Client.AID_F13,
+                                    "F14" to Tn5250Client.AID_F14,
+                                    "F15" to Tn5250Client.AID_F15,
+                                    "F16" to Tn5250Client.AID_F16,
+                                    "F17" to Tn5250Client.AID_F17,
+                                    "F18" to Tn5250Client.AID_F18,
+                                    "F19" to Tn5250Client.AID_F19,
+                                    "F20" to Tn5250Client.AID_F20,
+                                    "F21" to Tn5250Client.AID_F21,
+                                    "F22" to Tn5250Client.AID_F22,
+                                    "F23" to Tn5250Client.AID_F23,
+                                    "F24" to Tn5250Client.AID_F24
+                                )
+                            }
+                        }
 
-                                if (!showExtendedFn) {
-                                    val fKeys = listOf(
-                                        "F1" to Tn5250Client.AID_F1,
-                                        "F2" to Tn5250Client.AID_F2,
-                                        "F3" to Tn5250Client.AID_F3,
-                                        "F4" to Tn5250Client.AID_F4,
-                                        "F5" to Tn5250Client.AID_F5,
-                                        "F6" to Tn5250Client.AID_F6,
-                                        "F7" to Tn5250Client.AID_F7,
-                                        "F8" to Tn5250Client.AID_F8,
-                                        "F9" to Tn5250Client.AID_F9,
-                                        "F10" to Tn5250Client.AID_F10,
-                                        "F11" to Tn5250Client.AID_F11,
-                                        "F12" to Tn5250Client.AID_F12
-                                    )
-                                    fKeys.forEach { (label, aid) ->
-                                        KeyChip(label, "aid_$label") { client.sendAid(aid) }
+                        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                            val isWideTablet = maxWidth >= 680.dp
+                            val fnToggleLabel = if (showExtendedFn) "F13-24 ⇄" else "F1-12 ⇄"
+                            val fnToggleAccent = if (showExtendedFn) TerminalCyan else TerminalYellow
+
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                // Function keys bank (toggleable F1-12 / F13-24)
+                                if (isWideTablet) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        KeyChip(
+                                            label = fnToggleLabel,
+                                            tag = "key_fn_toggle",
+                                            accentColor = fnToggleAccent,
+                                            modifier = Modifier.weight(1.45f)
+                                        ) { showExtendedFn = !showExtendedFn }
+
+                                        activeFKeys.forEach { (label, aid) ->
+                                            KeyChip(
+                                                label = label,
+                                                tag = "aid_$label",
+                                                accentColor = if (showExtendedFn) TerminalCyan else null,
+                                                modifier = Modifier.weight(1f)
+                                            ) { client.sendAid(aid) }
+                                        }
                                     }
                                 } else {
-                                    val fKeys = listOf(
-                                        "F13" to Tn5250Client.AID_F13,
-                                        "F14" to Tn5250Client.AID_F14,
-                                        "F15" to Tn5250Client.AID_F15,
-                                        "F16" to Tn5250Client.AID_F16,
-                                        "F17" to Tn5250Client.AID_F17,
-                                        "F18" to Tn5250Client.AID_F18,
-                                        "F19" to Tn5250Client.AID_F19,
-                                        "F20" to Tn5250Client.AID_F20,
-                                        "F21" to Tn5250Client.AID_F21,
-                                        "F22" to Tn5250Client.AID_F22,
-                                        "F23" to Tn5250Client.AID_F23,
-                                        "F24" to Tn5250Client.AID_F24
-                                    )
-                                    fKeys.forEach { (label, aid) ->
-                                        KeyChip(label, "aid_$label") { client.sendAid(aid) }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        KeyChip(
+                                            label = fnToggleLabel,
+                                            tag = "key_fn_toggle",
+                                            accentColor = fnToggleAccent,
+                                            modifier = Modifier.weight(1.45f)
+                                        ) { showExtendedFn = !showExtendedFn }
+
+                                        activeFKeys.take(6).forEach { (label, aid) ->
+                                            KeyChip(
+                                                label = label,
+                                                tag = "aid_$label",
+                                                accentColor = if (showExtendedFn) TerminalCyan else null,
+                                                modifier = Modifier.weight(1f)
+                                            ) { client.sendAid(aid) }
+                                        }
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        activeFKeys.drop(6).forEach { (label, aid) ->
+                                            KeyChip(
+                                                label = label,
+                                                tag = "aid_$label",
+                                                accentColor = if (showExtendedFn) TerminalCyan else null,
+                                                modifier = Modifier.weight(1f)
+                                            ) { client.sendAid(aid) }
+                                        }
                                     }
                                 }
-                                KeyChip("PgUp", "aid_pgup") { client.sendAid(Tn5250Client.AID_PAGE_UP) }
-                                KeyChip("PgDn", "aid_pgdn") { client.sendAid(Tn5250Client.AID_PAGE_DOWN) }
-                                KeyChip("Help", "aid_help") { client.sendAid(Tn5250Client.AID_HELP) }
-                                KeyChip("ClrScr", "aid_clrscr") { client.sendAid(Tn5250Client.AID_CLEAR) }
-                                KeyChip("SysReq", "aid_sysreq") { client.sendAid(0x00, isSysReq = true) }
-                                KeyChip("Attn", "aid_attn") { client.sendAid(0x00, isAttn = true) }
-                            }
 
-                            // Permanently pinned Enter button — visible even when activeField == null
-                            KeyChip(
-                                label = "Enter",
-                                tag = "aid_btn_enter",
-                                highlighted = true
-                            ) {
-                                client.sendAid(Tn5250Client.AID_ENTER)
+                                // Navigation, editing, system keys + permanently pinned Enter on right
+                                if (isWideTablet) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        KeyChip("Tab", "key_tab", modifier = Modifier.weight(1f)) {
+                                            client.tabField(1)
+                                            runCatching { activeInputFocus.requestFocus() }
+                                        }
+                                        KeyChip("▲", "key_prev", modifier = Modifier.weight(0.75f)) {
+                                            client.tabField(-1)
+                                            runCatching { activeInputFocus.requestFocus() }
+                                        }
+                                        KeyChip("▼", "key_next", modifier = Modifier.weight(0.75f)) {
+                                            client.tabField(1)
+                                            runCatching { activeInputFocus.requestFocus() }
+                                        }
+                                        KeyChip("PgUp", "aid_pgup", modifier = Modifier.weight(1f)) {
+                                            client.sendAid(Tn5250Client.AID_PAGE_UP)
+                                        }
+                                        KeyChip("PgDn", "aid_pgdn", modifier = Modifier.weight(1f)) {
+                                            client.sendAid(Tn5250Client.AID_PAGE_DOWN)
+                                        }
+                                        KeyChip("Clear", "key_clear_fld", modifier = Modifier.weight(1f)) {
+                                            client.clearActiveField()
+                                        }
+                                        KeyChip("Reset", "key_reset", modifier = Modifier.weight(1f)) {
+                                            client.resetError()
+                                        }
+                                        KeyChip("Help", "aid_help", modifier = Modifier.weight(1f)) {
+                                            client.sendAid(Tn5250Client.AID_HELP)
+                                        }
+                                        KeyChip("ClrScr", "aid_clrscr", modifier = Modifier.weight(1.1f)) {
+                                            client.sendAid(Tn5250Client.AID_CLEAR)
+                                        }
+                                        KeyChip("SysRq", "aid_sysreq", modifier = Modifier.weight(1.05f)) {
+                                            client.sendAid(0x00, isSysReq = true)
+                                        }
+                                        KeyChip("Attn", "aid_attn", modifier = Modifier.weight(0.95f)) {
+                                            client.sendAid(0x00, isAttn = true)
+                                        }
+                                        KeyChip(
+                                            label = "Enter",
+                                            tag = "aid_btn_enter",
+                                            highlighted = true,
+                                            modifier = Modifier.weight(1.45f)
+                                        ) {
+                                            client.sendAid(Tn5250Client.AID_ENTER)
+                                        }
+                                    }
+                                } else {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        KeyChip("Tab", "key_tab", modifier = Modifier.weight(1f)) {
+                                            client.tabField(1)
+                                            runCatching { activeInputFocus.requestFocus() }
+                                        }
+                                        KeyChip("▲", "key_prev", modifier = Modifier.weight(0.8f)) {
+                                            client.tabField(-1)
+                                            runCatching { activeInputFocus.requestFocus() }
+                                        }
+                                        KeyChip("▼", "key_next", modifier = Modifier.weight(0.8f)) {
+                                            client.tabField(1)
+                                            runCatching { activeInputFocus.requestFocus() }
+                                        }
+                                        KeyChip("PgUp", "aid_pgup", modifier = Modifier.weight(1f)) {
+                                            client.sendAid(Tn5250Client.AID_PAGE_UP)
+                                        }
+                                        KeyChip("PgDn", "aid_pgdn", modifier = Modifier.weight(1f)) {
+                                            client.sendAid(Tn5250Client.AID_PAGE_DOWN)
+                                        }
+                                        KeyChip("Clear", "key_clear_fld", modifier = Modifier.weight(1f)) {
+                                            client.clearActiveField()
+                                        }
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        KeyChip("Reset", "key_reset", modifier = Modifier.weight(1f)) {
+                                            client.resetError()
+                                        }
+                                        KeyChip("Help", "aid_help", modifier = Modifier.weight(0.95f)) {
+                                            client.sendAid(Tn5250Client.AID_HELP)
+                                        }
+                                        KeyChip("ClrScr", "aid_clrscr", modifier = Modifier.weight(1.05f)) {
+                                            client.sendAid(Tn5250Client.AID_CLEAR)
+                                        }
+                                        KeyChip("SysRq", "aid_sysreq", modifier = Modifier.weight(1.05f)) {
+                                            client.sendAid(0x00, isSysReq = true)
+                                        }
+                                        KeyChip("Attn", "aid_attn", modifier = Modifier.weight(0.9f)) {
+                                            client.sendAid(0x00, isAttn = true)
+                                        }
+                                        KeyChip(
+                                            label = "Enter",
+                                            tag = "aid_btn_enter",
+                                            highlighted = true,
+                                            modifier = Modifier.weight(1.45f)
+                                        ) {
+                                            client.sendAid(Tn5250Client.AID_ENTER)
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -696,6 +916,16 @@ fun TerminalScreen(
                         val rowSlicesByRow = remember(screen.fields, screen.rows, screen.cols) {
                             computeFieldSlicesByRow(screen.inputFields, screen.rows, screen.cols)
                         }
+                        val maxRailLevel = remember(seuAnalysis) {
+                            seuAnalysis?.rowsByIndex?.values
+                                ?.maxOfOrNull { rg -> rg.rails.maxOfOrNull { it.level } ?: -1 }
+                                ?: -1
+                        }
+                        val railGutterDp = if (seuGuideEnabled && maxRailLevel >= 0) {
+                            ((maxRailLevel.coerceAtMost(4) + 1) * 7 + 6).dp
+                        } else {
+                            0.dp
+                        }
 
                         for (r in 0 until screen.rows) {
                             val rowText = screen.lines.getOrNull(r).orEmpty()
@@ -704,34 +934,112 @@ fun TerminalScreen(
                             val cursorColOnRow = if (screen.cursorRow == r) screen.cursorCol else -1
                             var layoutResult by remember(r) { mutableStateOf<TextLayoutResult?>(null) }
 
+                            val rowGuide = if (seuGuideEnabled) seuAnalysis?.rowsByIndex?.get(r) else null
+                            val selectedGroup = selectedGroupId?.let { seuAnalysis?.groupsById?.get(it) }
+                            val isSelectedEndpoint = rowGuide != null && selectedGroup != null &&
+                                rowGuide.rails.any {
+                                    it.groupId == selectedGroup.id && (it.isOpen || it.isBranch || it.isClose)
+                                }
+                            val isInsideSelectedBlock = rowGuide != null && selectedGroup != null &&
+                                rowGuide.rails.any { it.groupId == selectedGroup.id }
+
                             val annotated = remember(rowText, rowAttrs, rowSlices, activeField?.id, cursorColOnRow) {
                                 build5250RowString(rowText, rowAttrs, rowSlices, activeField?.id, cursorColOnRow)
                             }
-                            Text(
-                                text = annotated,
-                                color = PhosphorGreen,
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 12.sp,
-                                lineHeight = 16.sp,
-                                softWrap = false,
-                                maxLines = 1,
-                                onTextLayout = { layoutResult = it },
-                                modifier = Modifier.pointerInput(screen.cols, r) {
-                                    detectTapGestures { offset ->
-                                        val layout = layoutResult
-                                        val col = if (layout != null && rowText.isNotEmpty()) {
-                                            layout.getOffsetForPosition(offset).coerceIn(0, (screen.cols - 1).coerceAtLeast(0))
-                                        } else {
-                                            0
-                                        }
-                                        val hitField = client.tapCell(r, col)
-                                        if (hitField != null) {
-                                            gridTapNonce++
-                                            runCatching { activeInputFocus.requestFocus() }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.drawBehind {
+                                    if (isSelectedEndpoint && selectedGroup != null) {
+                                        drawRect(color = selectedGroup.color.copy(alpha = 0.20f))
+                                    } else if (isInsideSelectedBlock && selectedGroup != null) {
+                                        drawRect(color = selectedGroup.color.copy(alpha = 0.07f))
+                                    }
+                                    if (rowGuide != null && rowGuide.rails.isNotEmpty()) {
+                                        val stepPx = 7.dp.toPx()
+                                        val railBaseX = 3.dp.toPx()
+                                        val centerY = size.height / 2f
+                                        for (seg in rowGuide.rails) {
+                                            val clampedLvl = seg.level.coerceAtMost(4)
+                                            val x = railBaseX + clampedLvl * stepPx
+                                            val isSelectedRail = seg.groupId == selectedGroupId
+                                            val stroke = if (isSelectedRail) 2.5.dp.toPx() else 1.5.dp.toPx()
+                                            val lineColor = if (isSelectedRail) seg.color else seg.color.copy(alpha = 0.72f)
+                                            when {
+                                                seg.isOpen && seg.isClose -> {
+                                                    drawLine(lineColor, Offset(x, centerY - 3.dp.toPx()), Offset(x, centerY + 3.dp.toPx()), stroke)
+                                                }
+                                                seg.isOpen -> {
+                                                    drawLine(lineColor, Offset(x, centerY), Offset(x, size.height), stroke)
+                                                    drawLine(lineColor, Offset(x, centerY), Offset(x + 4.dp.toPx(), centerY), stroke)
+                                                }
+                                                seg.isClose -> {
+                                                    drawLine(lineColor, Offset(x, 0f), Offset(x, centerY), stroke)
+                                                    drawLine(lineColor, Offset(x, centerY), Offset(x + 4.dp.toPx(), centerY), stroke)
+                                                }
+                                                seg.isBranch -> {
+                                                    drawLine(lineColor, Offset(x, 0f), Offset(x, size.height), stroke)
+                                                    drawLine(lineColor, Offset(x, centerY), Offset(x + 4.dp.toPx(), centerY), stroke)
+                                                }
+                                                else -> {
+                                                    drawLine(lineColor, Offset(x, 0f), Offset(x, size.height), stroke)
+                                                }
+                                            }
                                         }
                                     }
                                 }
-                            )
+                            ) {
+                                if (railGutterDp > 0.dp) {
+                                    Spacer(modifier = Modifier.width(railGutterDp))
+                                }
+                                Text(
+                                    text = annotated,
+                                    color = PhosphorGreen,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 12.sp,
+                                    lineHeight = 16.sp,
+                                    softWrap = false,
+                                    maxLines = 1,
+                                    onTextLayout = { layoutResult = it },
+                                    modifier = Modifier.pointerInput(screen.cols, r, seuGuideEnabled) {
+                                        detectTapGestures { offset ->
+                                            val layout = layoutResult
+                                            val col = if (layout != null && rowText.isNotEmpty()) {
+                                                layout.getOffsetForPosition(offset).coerceIn(0, (screen.cols - 1).coerceAtLeast(0))
+                                            } else {
+                                                0
+                                            }
+                                            if (seuGuideEnabled) {
+                                                val clickedGuide = currentSeuAnalysis?.rowsByIndex?.get(r)
+                                                selectedSeuRow = if (clickedGuide?.primaryGroupId != null) r else null
+                                            }
+                                            val hitField = client.tapCell(r, col)
+                                            if (hitField != null) {
+                                                gridTapNonce++
+                                                runCatching { activeInputFocus.requestFocus() }
+                                            }
+                                        }
+                                    }
+                                )
+                                val badgeText = when {
+                                    rowGuide?.offscreenMatchLabel != null -> rowGuide.offscreenMatchLabel
+                                    rowGuide?.hasUnclosedHint == true -> "↳ terbuka"
+                                    else -> null
+                                }
+                                if (badgeText != null && rowGuide != null) {
+                                    val badgeColor = rowGuide.primaryGroupId?.let { seuAnalysis?.groupsById?.get(it)?.color }
+                                        ?: TerminalYellow
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = badgeText,
+                                        color = badgeColor,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 10.sp,
+                                        lineHeight = 16.sp,
+                                        softWrap = false,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -932,28 +1240,48 @@ private fun extractFieldLabel(screen: ScreenSnapshot, field: Tn5250Field): Strin
 private fun KeyChip(
     label: String,
     tag: String,
+    modifier: Modifier = Modifier,
     highlighted: Boolean = false,
+    accentColor: Color? = null,
     onClick: () -> Unit
 ) {
+    val bgColor = when {
+        highlighted -> PhosphorGreen
+        accentColor != null -> accentColor.copy(alpha = 0.16f)
+        else -> TerminalKeyBg
+    }
+    val fgColor = when {
+        highlighted -> Color.Black
+        accentColor != null -> accentColor
+        else -> PhosphorGreen
+    }
+    val borderStroke = when {
+        highlighted -> null
+        accentColor != null -> androidx.compose.foundation.BorderStroke(1.dp, accentColor.copy(alpha = 0.55f))
+        else -> androidx.compose.foundation.BorderStroke(0.5.dp, DimGreen.copy(alpha = 0.25f))
+    }
+
     Surface(
         onClick = onClick,
-        color = if (highlighted) PhosphorGreen else TerminalKeyBg,
+        color = bgColor,
         shape = RoundedCornerShape(6.dp),
-        modifier = Modifier
+        border = borderStroke,
+        modifier = modifier
             .heightIn(min = 48.dp)
-            .widthIn(min = 50.dp)
             .testTag(tag)
     ) {
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)
         ) {
             Text(
                 text = label,
-                color = if (highlighted) Color.Black else PhosphorGreen,
+                color = fgColor,
                 fontFamily = FontFamily.Monospace,
-                fontWeight = if (highlighted) FontWeight.Bold else FontWeight.Medium,
-                fontSize = 12.sp
+                fontWeight = if (highlighted || accentColor != null) FontWeight.Bold else FontWeight.Medium,
+                fontSize = 11.sp,
+                maxLines = 1,
+                softWrap = false
             )
         }
     }
