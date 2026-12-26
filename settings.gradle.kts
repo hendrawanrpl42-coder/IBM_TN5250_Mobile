@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "ACS IBM"
+rootProject.name = "IBM TN5250 Mobile"
 
 include(":app")

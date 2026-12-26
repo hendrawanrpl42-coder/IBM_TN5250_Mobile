@@ -762,6 +762,15 @@ fun TerminalScreen(
                             Text(line, fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = TerminalCyan)
                         }
                     }
+                    item {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = "IBM TN5250 Mobile • © 2027 Hendrawan",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 10.sp,
+                            color = DimGreen
+                        )
+                    }
                 }
             },
             confirmButton = {
