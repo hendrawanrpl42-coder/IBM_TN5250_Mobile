@@ -9,8 +9,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/hendrawanrpl42-coder/mobile-sca/actions/workflows/build-apk.yml">
-    <img src="https://github.com/hendrawanrpl42-coder/mobile-sca/actions/workflows/build-apk.yml/badge.svg" alt="Build Android APK" />
+  <a href="https://github.com/hendrawanrpl42-coder/IBM_TN5250_Android/actions/workflows/build-apk.yml">
+    <img src="https://github.com/hendrawanrpl42-coder/IBM_TN5250_Android/actions/workflows/build-apk.yml/badge.svg" alt="Build Android APK" />
   </a>
   <img src="https://img.shields.io/badge/Android-7.0%2B%20(API%2024%2B)-00E676?logo=android&logoColor=white" alt="Android 7.0+" />
   <img src="https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7F52FF?logo=kotlin&logoColor=white" alt="Kotlin & Jetpack Compose" />
@@ -37,11 +37,11 @@
 Aplikasi dibangun otomatis oleh **GitHub Actions** setiap kali ada pembaruan kode.
 
 - **Unduh Langsung APK Terbaru:**  
-  [`IBM-TN5250-Mobile-v1.0.apk`](https://github.com/hendrawanrpl42-coder/mobile-sca/releases/latest/download/IBM-TN5250-Mobile-v1.0.apk)
+  [`IBM-TN5250-Mobile-v1.0.apk`](https://github.com/hendrawanrpl42-coder/IBM_TN5250_Android/releases/latest/download/IBM-TN5250-Mobile-v1.0.apk)
 - **Halaman Releases:**  
-  [github.com/hendrawanrpl42-coder/mobile-sca/releases/latest](https://github.com/hendrawanrpl42-coder/mobile-sca/releases/latest)
+  [github.com/hendrawanrpl42-coder/IBM_TN5250_Android/releases/latest](https://github.com/hendrawanrpl42-coder/IBM_TN5250_Android/releases/latest)
 - **Alternatif (Actions Artifact):**  
-  [github.com/hendrawanrpl42-coder/mobile-sca/actions](https://github.com/hendrawanrpl42-coder/mobile-sca/actions) → pilih workflow **Build Android APK** terbaru (centang hijau) → unduh `ibm-tn5250-mobile-apk`.
+  [github.com/hendrawanrpl42-coder/IBM_TN5250_Android/actions](https://github.com/hendrawanrpl42-coder/IBM_TN5250_Android/actions) → pilih workflow **Build Android APK** terbaru (centang hijau) → unduh `ibm-tn5250-mobile-apk`.
 
 > **Catatan:** Pastikan visibilitas repository diatur ke **Public** agar link unduhan langsung di halaman **Releases** dapat dibuka oleh siapa saja tanpa perlu login GitHub.
 
@@ -182,8 +182,8 @@ Android Client (Tn5250Client)                IBM i / AS/400 Host
 
 ### Langkah Build Lokal
 ```bash
-git clone https://github.com/hendrawanrpl42-coder/mobile-sca.git
-cd mobile-sca
+git clone https://github.com/hendrawanrpl42-coder/IBM_TN5250_Android.git
+cd IBM_TN5250_Android
 chmod +x gradlew
 touch .env
 ./gradlew :app:assembleDebug
