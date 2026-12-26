@@ -640,6 +640,7 @@ fun TerminalScreen(
                             ) {
                                 Text(
                                     text = annotated,
+                                    color = PhosphorGreen,
                                     fontFamily = FontFamily.Monospace,
                                     fontSize = 12.sp,
                                     lineHeight = 16.sp,
@@ -716,7 +717,16 @@ private fun build5250RowString(
         val isReverse = (attr and 0x01) != 0
         val isUnderline = (attr and 0x04) != 0
         val isNonDisplay = (attr and 0x07) == 0x07
-        if (isNonDisplay || isReverse || isUnderline || color != PhosphorGreen) {
+        if (isNonDisplay) {
+            addStyle(
+                style = SpanStyle(
+                    color = Color.Transparent,
+                    background = Color.Transparent
+                ),
+                start = c,
+                end = c + 1
+            )
+        } else if (isReverse || isUnderline || color != PhosphorGreen) {
             addStyle(
                 style = SpanStyle(
                     color = if (isReverse) Color.Black else color,
