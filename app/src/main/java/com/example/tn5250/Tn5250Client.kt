@@ -399,12 +399,23 @@ class Tn5250Client(private val profile: ConnectionProfile) {
     fun tapCell(row0Based: Int, col0Based: Int): Tn5250Field? {
         val hitField = buffer.setCursorAtCell(row0Based, col0Based)
         activeFieldId = hitField?.id
+        if (hitField != null) {
+            val offset = buffer.offsetInField(hitField)
+            buffer.padFieldForCaret(hitField.id, offset)
+        }
         _screen.value = buffer.snapshot(activeFieldId)
         return hitField
     }
 
-    fun updateField(fieldId: Int, text: String) {
-        if (buffer.updateFieldText(fieldId, text)) {
+    fun updateField(fieldId: Int, text: String, caretOffset: Int? = null) {
+        if (buffer.updateFieldText(fieldId, text, caretOffset)) {
+            activeFieldId = fieldId
+            _screen.value = buffer.snapshot(activeFieldId)
+        }
+    }
+
+    fun updateFieldCaret(fieldId: Int, caretOffset: Int) {
+        if (buffer.setCursorInField(fieldId, caretOffset)) {
             activeFieldId = fieldId
             _screen.value = buffer.snapshot(activeFieldId)
         }
@@ -456,7 +467,8 @@ class Tn5250Client(private val profile: ConnectionProfile) {
                     payload.write(0x11) // SBA
                     payload.write((f.row + 1) and 0xFF)
                     payload.write((f.col + 1) and 0xFF)
-                    val encoded = codec.encodeString(f.text)
+                    val trimmed = f.text.trimEnd(' ', '\u0000')
+                    val encoded = codec.encodeString(trimmed)
                     payload.write(encoded)
                 }
             }

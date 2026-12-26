@@ -29,6 +29,7 @@ data class ScreenSnapshot(
     val cursorRow: Int = 0,
     val cursorCol: Int = 0,
     val activeFieldId: Int? = null,
+    val activeCaretOffset: Int = 0,
     val messageLine: String = "",
     val isError: Boolean = false,
     val isInputInhibited: Boolean = false,
@@ -198,7 +199,32 @@ class Tn5250ScreenBuffer(
         fields.sortBy { it.startPos }
     }
 
-    fun updateFieldText(fieldId: Int, newText: String): Boolean {
+    fun offsetInField(field: Tn5250Field, pos: Int = cursorPos): Int {
+        val total = rows * cols
+        val normPos = ((pos % total) + total) % total
+        val normStart = ((field.startPos % total) + total) % total
+        val diff = (normPos - normStart + total) % total
+        return diff.coerceIn(0, (field.length - 1).coerceAtLeast(0))
+    }
+
+    /**
+     * Pads the field's text with spaces up to [targetOffset] so typing starts at that exact
+     * column without forcing the user to press Space manually. Does NOT flip `modified` until
+     * the user actually changes a character.
+     */
+    fun padFieldForCaret(fieldId: Int, targetOffset: Int) {
+        val idx = fields.indexOfFirst { it.id == fieldId }
+        if (idx < 0) return
+        val field = fields[idx]
+        if (field.isBypass) return
+        val safeOffset = targetOffset.coerceIn(0, field.length)
+        if (field.text.length < safeOffset) {
+            val padded = field.text.padEnd(safeOffset, ' ')
+            fields[idx] = field.copy(text = padded)
+        }
+    }
+
+    fun updateFieldText(fieldId: Int, newText: String, caretOffset: Int? = null): Boolean {
         val idx = fields.indexOfFirst { it.id == fieldId }
         if (idx < 0) return false
         val field = fields[idx]
@@ -211,6 +237,17 @@ class Tn5250ScreenBuffer(
             val p = wrapPos(field.startPos + k)
             chars[p] = if (k < clamped.length) clamped[k] else ' '
         }
+        if (caretOffset != null) {
+            val safeCaret = caretOffset.coerceIn(0, (field.length - 1).coerceAtLeast(0))
+            cursorPos = wrapPos(field.startPos + safeCaret)
+        }
+        return true
+    }
+
+    fun setCursorInField(fieldId: Int, caretOffset: Int): Boolean {
+        val field = fields.firstOrNull { it.id == fieldId && !it.isBypass } ?: return false
+        val safeCaret = caretOffset.coerceIn(0, (field.length - 1).coerceAtLeast(0))
+        cursorPos = wrapPos(field.startPos + safeCaret)
         return true
     }
 
@@ -277,6 +314,8 @@ class Tn5250ScreenBuffer(
             lineList.add(String(chars, start, cols))
             attrList.add(attrs.copyOfRange(start, start + cols))
         }
+        val active = activeFieldId?.let { id -> fields.firstOrNull { it.id == id && !it.isBypass } }
+        val caretOffset = if (active != null) offsetInField(active, cursorPos) else 0
         return ScreenSnapshot(
             rows = rows,
             cols = cols,
@@ -286,6 +325,7 @@ class Tn5250ScreenBuffer(
             cursorRow = cursorPos / cols,
             cursorCol = cursorPos % cols,
             activeFieldId = activeFieldId,
+            activeCaretOffset = caretOffset,
             messageLine = messageLine,
             isError = isError,
             isInputInhibited = isInputInhibited,

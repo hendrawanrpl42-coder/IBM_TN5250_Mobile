@@ -38,6 +38,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -46,6 +47,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
@@ -94,6 +96,7 @@ fun TerminalScreen(
     var showLogs by remember { mutableStateOf(false) }
     var showExtendedFn by remember { mutableStateOf(false) }
     var revealPassword by remember(activeSession.sessionId) { mutableStateOf(false) }
+    var gridTapNonce by remember(activeSession.sessionId) { mutableIntStateOf(0) }
     val activeInputFocus = remember { FocusRequester() }
     val hScroll = remember(activeSession.sessionId) { androidx.compose.foundation.ScrollState(0) }
     val vScroll = remember(activeSession.sessionId) { androidx.compose.foundation.ScrollState(0) }
@@ -103,6 +106,25 @@ fun TerminalScreen(
     val activeField: Tn5250Field? = remember(screen.activeFieldId, screen.fields) {
         val id = screen.activeFieldId ?: return@remember null
         screen.inputFields.firstOrNull { it.id == id }
+    }
+
+    var textFieldValue by remember(activeSession.sessionId, activeField?.id) {
+        val initText = activeField?.text.orEmpty()
+        val initCaret = screen.activeCaretOffset.coerceIn(0, initText.length)
+        mutableStateOf(TextFieldValue(text = initText, selection = TextRange(initCaret)))
+    }
+
+    // Sync caret & padded spaces whenever user taps a specific coordinate on the 5250 grid,
+    // or when the server/Clear button updates the field text externally.
+    LaunchedEffect(activeField?.id, gridTapNonce, activeField?.text) {
+        val f = activeField ?: return@LaunchedEffect
+        val targetCaret = screen.activeCaretOffset.coerceIn(0, f.text.length)
+        if (textFieldValue.text != f.text || textFieldValue.selection.start != targetCaret) {
+            textFieldValue = TextFieldValue(
+                text = f.text,
+                selection = TextRange(targetCaret)
+            )
+        }
     }
 
     LaunchedEffect(activeSession.sessionId, activeField?.id) {
@@ -305,7 +327,7 @@ fun TerminalScreen(
                             val mw = if (screen.messageWaiting) "MW  " else ""
                             val idxLabel = if (activeField != null) {
                                 val idx = screen.inputFields.indexOfFirst { it.id == activeField.id } + 1
-                                "FLD $idx/${screen.inputFields.size}"
+                                "FLD $idx/${screen.inputFields.size}  K${screen.activeCaretOffset + 1}/${activeField.length}"
                             } else {
                                 "POS"
                             }
@@ -338,10 +360,25 @@ fun TerminalScreen(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 BasicTextField(
-                                    value = activeField.text,
+                                    value = textFieldValue,
                                     onValueChange = { next ->
-                                        val processed = if (activeField.isMonocase) next.uppercase() else next
-                                        client.updateField(activeField.id, processed)
+                                        val processedText = (if (activeField.isMonocase) next.text.uppercase() else next.text)
+                                            .take(activeField.length)
+                                        val clampedCaret = next.selection.start.coerceIn(0, processedText.length)
+                                        val nextVal = next.copy(
+                                            text = processedText,
+                                            selection = TextRange(
+                                                clampedCaret,
+                                                next.selection.end.coerceIn(0, processedText.length)
+                                            )
+                                        )
+                                        val textChanged = processedText != textFieldValue.text
+                                        textFieldValue = nextVal
+                                        if (textChanged) {
+                                            client.updateField(activeField.id, processedText, clampedCaret)
+                                        } else {
+                                            client.updateFieldCaret(activeField.id, clampedCaret)
+                                        }
                                     },
                                     singleLine = true,
                                     enabled = true,
@@ -689,6 +726,7 @@ fun TerminalScreen(
                                         }
                                         val hitField = client.tapCell(r, col)
                                         if (hitField != null) {
+                                            gridTapNonce++
                                             runCatching { activeInputFocus.requestFocus() }
                                         }
                                     }
