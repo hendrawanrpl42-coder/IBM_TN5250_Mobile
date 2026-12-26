@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -16,7 +17,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BugReport
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -24,6 +27,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -44,7 +48,6 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.data.ConnectionProfile
 import com.example.tn5250.ConnectionState
 import com.example.tn5250.ScreenSnapshot
 import com.example.tn5250.Tn5250Client
@@ -60,46 +63,44 @@ private val TerminalBg = Color(0xFF000000)
 private val TerminalBarBg = Color(0xFF0E1410)
 private val TerminalKeyBg = Color(0xFF1A261E)
 private val ActiveFieldBg = Color(0xFF0C3018)
+private val ActiveTabBg = Color(0xFF153420)
+private val InactiveTabBg = Color(0xFF101914)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TerminalScreen(
-    profile: ConnectionProfile,
-    onBack: () -> Unit
+    sessions: List<TerminalSessionEntry>,
+    activeSession: TerminalSessionEntry,
+    onSelectTab: (String) -> Unit,
+    onCloseTab: (String) -> Unit,
+    onNewTab: () -> Unit,
+    onMinimize: () -> Unit
 ) {
-    val viewModel = remember(profile.id, profile.host, profile.port, profile.ssl, profile.trustAllCerts, profile.deviceName, profile.terminalType, profile.codePage) {
-        TerminalViewModel(profile)
-    }
-
-    DisposableEffect(viewModel) {
-        onDispose {
-            viewModel.disconnect()
-        }
-    }
-
+    // Hardware Back minimizes back to Hosts WITHOUT closing or disconnecting live sessions
     BackHandler {
-        viewModel.disconnect()
-        onBack()
+        onMinimize()
     }
 
-    val connectionState by viewModel.connectionState.collectAsStateWithLifecycle()
-    val screen by viewModel.screen.collectAsStateWithLifecycle()
-    val logs by viewModel.logs.collectAsStateWithLifecycle()
+    val client = activeSession.client
+    val profile = activeSession.profile
+
+    val connectionState by client.connectionState.collectAsStateWithLifecycle()
+    val screen by client.screen.collectAsStateWithLifecycle()
+    val logs by client.logs.collectAsStateWithLifecycle()
 
     var showLogs by remember { mutableStateOf(false) }
     var showExtendedFn by remember { mutableStateOf(false) }
-    var revealPassword by remember { mutableStateOf(false) }
+    var revealPassword by remember(activeSession.sessionId) { mutableStateOf(false) }
     val activeInputFocus = remember { FocusRequester() }
-    val hScroll = rememberScrollState()
-    val vScroll = rememberScrollState()
+    val hScroll = remember(activeSession.sessionId) { androidx.compose.foundation.ScrollState(0) }
+    val vScroll = remember(activeSession.sessionId) { androidx.compose.foundation.ScrollState(0) }
 
     val activeField: Tn5250Field? = remember(screen) {
         val inputs = screen.inputFields
         inputs.firstOrNull { it.id == screen.activeFieldId } ?: inputs.firstOrNull()
     }
 
-    // Reset revealPassword toggle when moving away from a password field
-    LaunchedEffect(activeField?.id) {
+    LaunchedEffect(activeSession.sessionId, activeField?.id) {
         if (activeField?.isNonDisplay != true) {
             revealPassword = false
         }
@@ -108,77 +109,163 @@ fun TerminalScreen(
     Scaffold(
         containerColor = TerminalBg,
         topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text(
-                            text = profile.name,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 15.sp,
-                            maxLines = 1
-                        )
-                        val subtitle = when (val st = connectionState) {
-                            is ConnectionState.Connecting -> "Connecting ${st.host}:${st.port}..."
-                            is ConnectionState.Negotiating -> "Negotiating TN5250..."
-                            is ConnectionState.Connected -> "${profile.host}:${profile.port} • ${if (profile.ssl) "TLS" else "TCP"} • LIVE"
-                            is ConnectionState.Error -> "Connection Error"
-                            ConnectionState.Disconnected -> "Disconnected"
+            Column(modifier = Modifier.background(TerminalBarBg)) {
+                TopAppBar(
+                    title = {
+                        Column {
+                            Text(
+                                text = profile.name,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 15.sp,
+                                maxLines = 1
+                            )
+                            val subtitle = when (val st = connectionState) {
+                                is ConnectionState.Connecting -> "Connecting ${st.host}:${st.port}..."
+                                is ConnectionState.Negotiating -> "Negotiating TN5250..."
+                                is ConnectionState.Connected -> "${profile.host}:${profile.port} • ${if (profile.ssl) "TLS" else "TCP"} • LIVE"
+                                is ConnectionState.Error -> "Connection Error"
+                                ConnectionState.Disconnected -> "Disconnected"
+                            }
+                            Text(
+                                text = subtitle,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 11.sp,
+                                color = when (connectionState) {
+                                    is ConnectionState.Connected -> PhosphorGreen
+                                    is ConnectionState.Error -> TerminalError
+                                    else -> TerminalYellow
+                                },
+                                maxLines = 1
+                            )
                         }
-                        Text(
-                            text = subtitle,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 11.sp,
-                            color = when (connectionState) {
-                                is ConnectionState.Connected -> PhosphorGreen
-                                is ConnectionState.Error -> TerminalError
-                                else -> TerminalYellow
-                            },
-                            maxLines = 1
-                        )
-                    }
-                },
-                navigationIcon = {
-                    IconButton(
-                        onClick = {
-                            viewModel.disconnect()
-                            onBack()
-                        },
-                        modifier = Modifier.testTag("terminal_back_btn")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Kembali ke Daftar Host",
-                            tint = PhosphorGreen
-                        )
-                    }
-                },
-                actions = {
-                    IconButton(
-                        onClick = { showLogs = true },
-                        modifier = Modifier.testTag("terminal_logs_btn")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.BugReport,
-                            contentDescription = "Log Koneksi",
-                            tint = TerminalCyan
-                        )
-                    }
-                    IconButton(
-                        onClick = { viewModel.reconnect() },
-                        modifier = Modifier.testTag("terminal_reconnect_btn")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Refresh,
-                            contentDescription = "Sambungkan Ulang",
-                            tint = PhosphorGreen
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = TerminalBarBg,
-                    titleContentColor = PhosphorGreen
+                    },
+                    navigationIcon = {
+                        IconButton(
+                            onClick = onMinimize,
+                            modifier = Modifier.testTag("terminal_back_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Kembali ke Menu (Sesi Tetap Hidup)",
+                                tint = PhosphorGreen
+                            )
+                        }
+                    },
+                    actions = {
+                        IconButton(
+                            onClick = { showLogs = true },
+                            modifier = Modifier.testTag("terminal_logs_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.BugReport,
+                                contentDescription = "Log Koneksi",
+                                tint = TerminalCyan
+                            )
+                        }
+                        IconButton(
+                            onClick = { client.connect() },
+                            modifier = Modifier.testTag("terminal_reconnect_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Refresh,
+                                contentDescription = "Sambungkan Ulang",
+                                tint = PhosphorGreen
+                            )
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = TerminalBarBg,
+                        titleContentColor = PhosphorGreen
+                    )
                 )
-            )
+
+                // Multi-Tab Session Strip
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(TerminalBarBg)
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    sessions.forEach { entry ->
+                        val entryState by entry.client.connectionState.collectAsStateWithLifecycle()
+                        val isSelected = entry.sessionId == activeSession.sessionId
+                        val dotColor = when (entryState) {
+                            is ConnectionState.Connected -> PhosphorGreen
+                            is ConnectionState.Error -> TerminalError
+                            is ConnectionState.Connecting, is ConnectionState.Negotiating -> TerminalYellow
+                            ConnectionState.Disconnected -> Color.Gray
+                        }
+
+                        Surface(
+                            color = if (isSelected) ActiveTabBg else InactiveTabBg,
+                            shape = RoundedCornerShape(8.dp),
+                            border = androidx.compose.foundation.BorderStroke(
+                                width = if (isSelected) 1.5.dp else 1.dp,
+                                color = if (isSelected) PhosphorGreen else DimGreen.copy(alpha = 0.4f)
+                            ),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .clickable { onSelectTab(entry.sessionId) }
+                                .testTag("session_tab_${entry.sessionId}")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(start = 10.dp, end = 2.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(dotColor)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = entry.tabTitle,
+                                    color = if (isSelected) TerminalWhite else DimGreen,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                    fontSize = 12.sp,
+                                    maxLines = 1
+                                )
+                                IconButton(
+                                    onClick = { onCloseTab(entry.sessionId) },
+                                    modifier = Modifier.testTag("close_tab_${entry.sessionId}")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = "Tutup Sesi ${entry.tabTitle}",
+                                        tint = if (isSelected) TerminalWhite else DimGreen,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // + New Tab button (returns to Hosts while keeping all live tabs connected)
+                    Surface(
+                        onClick = onNewTab,
+                        color = TerminalKeyBg,
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .widthIn(min = 48.dp)
+                            .testTag("new_session_tab_btn")
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
+                            Icon(
+                                imageVector = Icons.Default.Add,
+                                contentDescription = "Tambah Tab Sesi Baru",
+                                tint = PhosphorGreen,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+            }
         },
         bottomBar = {
             if (connectionState is ConnectionState.Connected) {
@@ -195,7 +282,7 @@ fun TerminalScreen(
                             .padding(horizontal = 8.dp, vertical = 6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        // OIA Status row (authentic 5250 bottom indicators)
+                        // OIA Status row
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -225,7 +312,6 @@ fun TerminalScreen(
                             )
                         }
 
-                        // Error / status line from server WEC
                         if (screen.messageLine.isNotBlank()) {
                             Text(
                                 text = screen.messageLine,
@@ -236,7 +322,7 @@ fun TerminalScreen(
                             )
                         }
 
-                        // Active 5250 Field Quick-Input Bar (always visible & cursor-ready on mobile!)
+                        // Active 5250 Field Quick-Input Bar
                         if (activeField != null) {
                             val fieldLabel = remember(screen, activeField.id) {
                                 extractFieldLabel(screen, activeField)
@@ -250,7 +336,7 @@ fun TerminalScreen(
                                     value = activeField.text,
                                     onValueChange = { next ->
                                         val processed = if (activeField.isMonocase) next.uppercase() else next
-                                        viewModel.updateField(activeField.id, processed)
+                                        client.updateField(activeField.id, processed)
                                     },
                                     singleLine = true,
                                     enabled = !screen.isInputInhibited,
@@ -279,7 +365,7 @@ fun TerminalScreen(
                                         imeAction = ImeAction.Done
                                     ),
                                     keyboardActions = KeyboardActions(
-                                        onDone = { viewModel.sendAid(Tn5250Client.AID_ENTER) }
+                                        onDone = { client.sendAid(Tn5250Client.AID_ENTER) }
                                     ),
                                     decorationBox = { inner ->
                                         Box(
@@ -341,22 +427,22 @@ fun TerminalScreen(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 KeyChip("Tab", "key_tab") {
-                                    viewModel.tabNext()
+                                    client.tabField(1)
                                     runCatching { activeInputFocus.requestFocus() }
                                 }
                                 KeyChip("▲", "key_prev") {
-                                    viewModel.tabPrev()
+                                    client.tabField(-1)
                                     runCatching { activeInputFocus.requestFocus() }
                                 }
                                 KeyChip("▼", "key_next") {
-                                    viewModel.tabNext()
+                                    client.tabField(1)
                                     runCatching { activeInputFocus.requestFocus() }
                                 }
                                 KeyChip("Clear", "key_clear_fld") {
-                                    viewModel.clearActiveField()
+                                    client.clearActiveField()
                                 }
                                 KeyChip("Reset", "key_reset") {
-                                    viewModel.resetError()
+                                    client.resetError()
                                 }
                                 KeyChip(
                                     label = if (showExtendedFn) "F1-12" else "F13-24",
@@ -379,7 +465,7 @@ fun TerminalScreen(
                                         "F12" to Tn5250Client.AID_F12
                                     )
                                     fKeys.forEach { (label, aid) ->
-                                        KeyChip(label, "aid_$label") { viewModel.sendAid(aid) }
+                                        KeyChip(label, "aid_$label") { client.sendAid(aid) }
                                     }
                                 } else {
                                     val fKeys = listOf(
@@ -397,15 +483,15 @@ fun TerminalScreen(
                                         "F24" to Tn5250Client.AID_F24
                                     )
                                     fKeys.forEach { (label, aid) ->
-                                        KeyChip(label, "aid_$label") { viewModel.sendAid(aid) }
+                                        KeyChip(label, "aid_$label") { client.sendAid(aid) }
                                     }
                                 }
-                                KeyChip("PgUp", "aid_pgup") { viewModel.sendAid(Tn5250Client.AID_PAGE_UP) }
-                                KeyChip("PgDn", "aid_pgdn") { viewModel.sendAid(Tn5250Client.AID_PAGE_DOWN) }
-                                KeyChip("Help", "aid_help") { viewModel.sendAid(Tn5250Client.AID_HELP) }
-                                KeyChip("ClrScr", "aid_clrscr") { viewModel.sendAid(Tn5250Client.AID_CLEAR) }
-                                KeyChip("SysReq", "aid_sysreq") { viewModel.sendAid(0x00, isSysReq = true) }
-                                KeyChip("Attn", "aid_attn") { viewModel.sendAid(0x00, isAttn = true) }
+                                KeyChip("PgUp", "aid_pgup") { client.sendAid(Tn5250Client.AID_PAGE_UP) }
+                                KeyChip("PgDn", "aid_pgdn") { client.sendAid(Tn5250Client.AID_PAGE_DOWN) }
+                                KeyChip("Help", "aid_help") { client.sendAid(Tn5250Client.AID_HELP) }
+                                KeyChip("ClrScr", "aid_clrscr") { client.sendAid(Tn5250Client.AID_CLEAR) }
+                                KeyChip("SysReq", "aid_sysreq") { client.sendAid(0x00, isSysReq = true) }
+                                KeyChip("Attn", "aid_attn") { client.sendAid(0x00, isAttn = true) }
                             }
 
                             // Permanently pinned Enter button — visible even when activeField == null
@@ -414,7 +500,7 @@ fun TerminalScreen(
                                 tag = "aid_btn_enter",
                                 highlighted = true
                             ) {
-                                viewModel.sendAid(Tn5250Client.AID_ENTER)
+                                client.sendAid(Tn5250Client.AID_ENTER)
                             }
                         }
                     }
@@ -481,7 +567,7 @@ fun TerminalScreen(
                         Spacer(modifier = Modifier.height(20.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             Button(
-                                onClick = { viewModel.reconnect() },
+                                onClick = { client.connect() },
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = PhosphorGreen,
                                     contentColor = Color.Black
@@ -512,7 +598,7 @@ fun TerminalScreen(
                         )
                         Spacer(modifier = Modifier.height(16.dp))
                         Button(
-                            onClick = { viewModel.reconnect() },
+                            onClick = { client.connect() },
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = PhosphorGreen,
                                 contentColor = Color.Black
@@ -546,7 +632,7 @@ fun TerminalScreen(
                                 modifier = Modifier
                                     .clickable(enabled = rowFields.isNotEmpty()) {
                                         rowFields.firstOrNull()?.let { f ->
-                                            viewModel.selectField(f.id)
+                                            client.selectField(f.id)
                                             runCatching { activeInputFocus.requestFocus() }
                                         }
                                     },
@@ -611,7 +697,6 @@ private fun build5250RowString(
     val len = rowText.length
     val chars = rowText.toCharArray()
 
-    // Mask non-display (password) field characters in display grid
     rowFields.forEach { f ->
         if (f.isNonDisplay) {
             for (k in 0 until f.length) {
@@ -625,7 +710,6 @@ private fun build5250RowString(
 
     append(String(chars))
 
-    // Apply authentic 5250 color & highlight styles
     for (c in 0 until len) {
         val attr = rowAttrs?.getOrNull(c) ?: 0x20
         val color = colorFrom5250Attr(attr)
@@ -645,7 +729,6 @@ private fun build5250RowString(
         }
     }
 
-    // Highlight every real input field slot; active cursor field gets bright highlight
     rowFields.forEach { f ->
         val start = f.col.coerceIn(0, len)
         val end = (f.col + f.length).coerceIn(start, len)
@@ -665,15 +748,14 @@ private fun build5250RowString(
 }
 
 private fun colorFrom5250Attr(attr: Int): Color {
-    // IBM 5250 basic attribute bytes (0x20..0x3F)
     return when (attr and 0x3F) {
         0x20, 0x21, 0x24, 0x25 -> PhosphorGreen
-        0x22, 0x23, 0x26 -> TerminalWhite // High intensity
-        0x28, 0x29, 0x2C, 0x2D -> TerminalError // Red
-        0x30, 0x31, 0x34, 0x35 -> TerminalCyan  // Turquoise
-        0x32, 0x33, 0x36 -> TerminalYellow      // Yellow
-        0x38, 0x39, 0x3C, 0x3D -> Color(0xFFFF80AB) // Pink
-        0x3A, 0x3B, 0x3E -> Color(0xFF82B1FF)   // Blue
+        0x22, 0x23, 0x26 -> TerminalWhite
+        0x28, 0x29, 0x2C, 0x2D -> TerminalError
+        0x30, 0x31, 0x34, 0x35 -> TerminalCyan
+        0x32, 0x33, 0x36 -> TerminalYellow
+        0x38, 0x39, 0x3C, 0x3D -> Color(0xFFFF80AB)
+        0x3A, 0x3B, 0x3E -> Color(0xFF82B1FF)
         else -> PhosphorGreen
     }
 }
